@@ -29,6 +29,7 @@ import { RadioGroup, RadioCardOption } from '@/components/ui/radio-group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Breadcrumb } from '@/components/shared/Breadcrumb';
 import { useToast } from '@/components/shared/ToastProvider';
 import { formatPrice } from '@/lib/utils';
 import bdLocations from '@/data/bdLocations.json';
@@ -167,6 +168,27 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         return () => window.removeEventListener('voxcart:checkout-update', handler);
     }, []);
 
+    useEffect(() => {
+        if (cart.items.length === 0) return;
+        const digits = customerPhone.replace(/\D+/g, '');
+        if (digits.length < 10) return;
+
+        const timer = window.setTimeout(() => {
+            axios
+                .post('/checkout-api/lead', {
+                    customer_name: customerName || null,
+                    customer_phone: customerPhone,
+                    customer_email: customerEmail || null,
+                    address_line_1: addressLine1 || null,
+                    district: thana || null,
+                    city: district || null,
+                })
+                .catch(() => {});
+        }, 700);
+
+        return () => window.clearTimeout(timer);
+    }, [customerPhone, customerName, customerEmail, addressLine1, thana, district, cart.items.length]);
+
     const selectSavedAddress = (addr: UserAddress) => {
         setSelectedAddressId(addr.id);
         setCustomerName(addr.recipient_name);
@@ -195,7 +217,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         if (!couponCode.trim()) return;
         setApplyingCoupon(true);
         try {
-            const res = await axios.post('/api/v1/cart/coupon', { coupon_code: couponCode });
+            const res = await axios.post('/cart-api/coupon', { coupon_code: couponCode });
             setCart(res.data.data ?? res.data);
             toast('Coupon applied', 'Discount has been updated.', 'success');
         } catch (err: unknown) {
@@ -209,7 +231,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
     const handleRemoveCoupon = async () => {
         setApplyingCoupon(true);
         try {
-            const res = await axios.delete('/api/v1/cart/coupon');
+            const res = await axios.delete('/cart-api/coupon');
             setCart(res.data.data ?? res.data);
             setCouponCode('');
             toast('Coupon removed', 'Coupon discount has been removed.', 'info');
@@ -234,7 +256,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         setSubmitting(true);
         try {
             const idempotencyKey = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const res = await axios.post('/api/v1/checkout', {
+            const res = await axios.post('/checkout-api', {
                 idempotency_key: idempotencyKey,
                 customer_name: customerName,
                 customer_email: customerEmail || null,
@@ -281,7 +303,14 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
 
     return (
         <AppLayout title="Checkout" cartCount={cart.items_count}>
-            <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+                <Breadcrumb
+                    className="mb-3"
+                    items={[
+                        { label: 'Shopping Cart', href: '/cart' },
+                        { label: 'Checkout' },
+                    ]}
+                />
                 <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <Link

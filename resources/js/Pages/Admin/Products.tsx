@@ -49,12 +49,14 @@ export default function Products({ products, categories, brands, filters = {} }:
         sale_price: '',
         quantity: '10',
         short_description: '',
+        image_url: '',
+        video_url: '',
     });
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
         post('/admin/products', {
-            onSuccess: () => reset('name', 'sku', 'price', 'sale_price', 'short_description'),
+            onSuccess: () => reset('name', 'sku', 'price', 'sale_price', 'short_description', 'image_url', 'video_url'),
         });
     };
 
@@ -152,6 +154,20 @@ export default function Products({ products, categories, brands, filters = {} }:
                                 value={data.short_description}
                                 onChange={(e) => setData('short_description', e.target.value)}
                                 placeholder="Short description"
+                            />
+                            <Input
+                                type="url"
+                                value={data.image_url}
+                                onChange={(e) => setData('image_url', e.target.value)}
+                                placeholder="Image URL (optional)"
+                                error={errors.image_url}
+                            />
+                            <Input
+                                type="url"
+                                value={data.video_url}
+                                onChange={(e) => setData('video_url', e.target.value)}
+                                placeholder="Video URL (YouTube/MP4, optional)"
+                                error={errors.video_url}
                             />
                             <Button type="submit" className="w-full" loading={processing}>
                                 {processing ? 'Creating...' : 'Create Product'}

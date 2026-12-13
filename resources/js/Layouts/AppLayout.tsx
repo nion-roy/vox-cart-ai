@@ -3,6 +3,10 @@ import { Head, usePage, router } from '@inertiajs/react';
 import { Mic } from 'lucide-react';
 import { Header } from '@/components/shared/Header';
 import { Footer } from '@/components/shared/Footer';
+import { MobileBottomNav } from '@/components/shared/MobileBottomNav';
+import { CartModal } from '@/components/storefront/CartModal';
+import { WishlistModal } from '@/components/storefront/WishlistModal';
+import { ProductQuickViewModal } from '@/components/storefront/ProductQuickViewModal';
 import { useToast } from '@/components/shared/ToastProvider';
 import { VoiceAssistantPanel } from '@/components/voice/VoiceAssistantPanel';
 import type { PageProps } from '@/types';
@@ -21,7 +25,10 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
     const { toast } = useToast();
     const resolvedInitialCount = cartCount ?? pageProps?.cart_count ?? 0;
     const [liveCartCount, setLiveCartCount] = useState<number>(resolvedInitialCount);
+    const [cartOpen, setCartOpen] = useState(false);
+    const [wishlistOpen, setWishlistOpen] = useState(false);
     const [stickyBarVisible, setStickyBarVisible] = useState(false);
+    const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
     const [voiceOpen, setVoiceOpen] = useState<boolean>(() => {
         if (typeof window === 'undefined') return false;
         return window.sessionStorage.getItem('voxcart_voice_open') === '1';
@@ -51,15 +58,27 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
         if (typeof window === 'undefined') return;
 
         const onOpenVoice = () => toggleVoice(true);
+        const onOpenCart = () => setCartOpen(true);
+        const onOpenWishlist = () => setWishlistOpen(true);
         const onStickyBar = (event: Event) => {
             const custom = event as CustomEvent<{ visible?: boolean }>;
             setStickyBarVisible(Boolean(custom.detail?.visible));
         };
+        const onMobileSearch = (event: Event) => {
+            const custom = event as CustomEvent<{ open?: boolean }>;
+            setMobileSearchOpen(Boolean(custom.detail?.open));
+        };
         window.addEventListener('voxcart:open-voice', onOpenVoice);
+        window.addEventListener('voxcart:open-cart', onOpenCart);
+        window.addEventListener('voxcart:open-wishlist', onOpenWishlist);
         window.addEventListener('voxcart:sticky-bar', onStickyBar);
+        window.addEventListener('voxcart:mobile-search', onMobileSearch);
         return () => {
             window.removeEventListener('voxcart:open-voice', onOpenVoice);
+            window.removeEventListener('voxcart:open-cart', onOpenCart);
+            window.removeEventListener('voxcart:open-wishlist', onOpenWishlist);
             window.removeEventListener('voxcart:sticky-bar', onStickyBar);
+            window.removeEventListener('voxcart:mobile-search', onMobileSearch);
         };
     }, []);
 
@@ -92,22 +111,23 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
     }, [flash.success, flash.error, flash.warning, flash.info, toast]);
 
     return (
-        <div className="flex min-h-screen flex-col bg-background text-foreground print:bg-white">
+        <div className="flex min-h-screen flex-col bg-background pb-16 text-foreground md:pb-0 print:bg-white print:pb-0">
             {title && <Head title={title} />}
             <Header
                 onOpenVoice={() => toggleVoice(true)}
-                onOpenCart={() => router.visit('/cart')}
+                onOpenCart={() => setCartOpen(true)}
                 cartCount={liveCartCount}
             />
             <main className="flex-1">{children}</main>
             <Footer />
+            <MobileBottomNav />
 
             {!voiceOpen && (
                 <button
                     type="button"
                     onClick={() => toggleVoice(true)}
                     className={`fixed right-4 z-40 flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-all hover:bg-primary/90 print:hidden sm:right-5 ${
-                        stickyBarVisible ? 'bottom-20 md:bottom-5' : 'bottom-5'
+                        stickyBarVisible || mobileSearchOpen ? 'bottom-36 md:bottom-5' : 'bottom-20 md:bottom-5'
                     }`}
                     aria-label="Open Voice AI Assistant"
                 >
@@ -116,6 +136,9 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
             )}
 
             <VoiceAssistantPanel open={voiceOpen} onClose={() => toggleVoice(false)} />
+            <CartModal open={cartOpen} onClose={() => setCartOpen(false)} />
+            <WishlistModal open={wishlistOpen} onClose={() => setWishlistOpen(false)} />
+            <ProductQuickViewModal />
         </div>
     );
 }

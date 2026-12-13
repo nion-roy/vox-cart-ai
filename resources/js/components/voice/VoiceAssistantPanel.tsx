@@ -69,6 +69,14 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
     const [loading, setLoading] = useState(false);
     const [viewportStyle, setViewportStyle] = useState<{ height?: string; maxHeight?: string; bottom?: string }>({});
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+    useEffect(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+    }, [inputText]);
 
     const scrollToBottom = () => {
         const el = scrollContainerRef.current;
@@ -104,14 +112,11 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
             if (!vv) return;
             const keyboardOffset = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
             const isMobile = window.innerWidth < 640;
-            const keyboardOpen = isMobile && vv.height < window.innerHeight * 0.78;
-
             if (isMobile) {
-                const targetHeight = keyboardOpen ? Math.max(280, Math.round(vv.height - 20)) : Math.round(vv.height * 0.74);
                 const next = {
-                    height: `${targetHeight}px`,
-                    maxHeight: `${Math.round(vv.height - 20)}px`,
-                    bottom: `${keyboardOffset + 12}px`,
+                    height: `${Math.round(vv.height)}px`,
+                    maxHeight: `${Math.round(vv.height)}px`,
+                    bottom: `${keyboardOffset}px`,
                 };
                 setViewportStyle((prev) =>
                     prev.height === next.height && prev.maxHeight === next.maxHeight && prev.bottom === next.bottom
@@ -239,14 +244,17 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
         }
     };
 
-    if (!open) return null;
-
     return (
         <div
             style={viewportStyle}
-            className="fixed bottom-3 left-3 right-3 z-50 flex h-[70dvh] flex-col rounded-2xl border border-border bg-card shadow-2xl ring-1 ring-primary/15 sm:bottom-5 sm:right-5 sm:left-auto sm:h-[540px] sm:max-h-[75vh] sm:w-[400px] print:hidden"
+            aria-hidden={!open}
+            className={`fixed inset-0 z-50 flex h-dvh flex-col bg-card shadow-2xl transition-all duration-300 ease-out will-change-transform sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[540px] sm:max-h-[75vh] sm:w-[400px] sm:rounded-2xl sm:border sm:border-border sm:ring-1 sm:ring-primary/15 print:hidden ${
+                open
+                    ? 'pointer-events-auto translate-y-0 opacity-100 sm:scale-100'
+                    : 'pointer-events-none translate-y-6 opacity-0 sm:scale-95'
+            }`}
         >
-            <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div className="flex select-none items-center justify-between gap-2 border-b border-border px-4 py-3">
                 <div className="flex min-w-0 items-center gap-2.5">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                         <Sparkles className="h-4 w-4" />
@@ -266,7 +274,21 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                 </div>
             </div>
 
-            <div ref={scrollContainerRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+            <div
+                ref={scrollContainerRef}
+                onScroll={() => {
+                    if (typeof window !== 'undefined') {
+                        window.getSelection()?.removeAllRanges();
+                    }
+                    if (
+                        typeof document !== 'undefined' &&
+                        document.activeElement === textareaRef.current
+                    ) {
+                        textareaRef.current?.blur();
+                    }
+                }}
+                className="min-h-0 flex-1 touch-pan-y select-none space-y-4 overflow-y-auto overscroll-contain p-4"
+            >
                 {historyLoaded && messages.length === 0 && (
                     <div className="rounded-xl border border-dashed border-border p-4 text-xs text-muted-foreground">
                         <p className="font-semibold text-foreground">Try saying or typing:</p>
@@ -353,7 +375,7 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                 {error && <div className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{error}</div>}
             </div>
 
-            <div className="border-t border-border p-3 space-y-2">
+            <div className="space-y-2 p-3">
                 {speaking && (
                     <Button type="button" variant="outline" size="sm" onClick={stopSpeaking} className="w-full gap-1.5">
                         <Square className="h-3.5 w-3.5" /> Stop Speaking
@@ -364,27 +386,38 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                         e.preventDefault();
                         sendMessage(inputText);
                     }}
-                    className="flex items-center gap-2"
+                    className="flex items-end gap-2"
                 >
                     <Button
                         type="button"
                         variant={listening ? 'destructive' : 'outline'}
                         size="icon"
+                        className="shrink-0"
                         disabled={!speechSupported}
                         onClick={() => (listening ? stopListening() : startListening((text) => sendMessage(text)))}
                         title={speechSupported ? 'Voice input' : 'Speech recognition unavailable in this browser'}
                     >
                         {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                     </Button>
-                    <Input
+                    <textarea
+                        ref={textareaRef}
+                        rows={1}
                         value={inputText}
                         onChange={(e) => setInputText(e.target.value)}
                         onFocus={() => setTimeout(scrollToBottom, 150)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                if (inputText.trim() && !loading) {
+                                    sendMessage(inputText);
+                                }
+                            }
+                        }}
                         placeholder="Ask your query..."
-                        className="text-base sm:text-sm"
                         disabled={loading}
+                        className="min-h-10 max-h-36 flex-1 resize-none overflow-y-auto overscroll-contain rounded-lg border border-input bg-card px-3 py-2 text-base leading-snug text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none disabled:opacity-50 sm:text-sm"
                     />
-                    <Button type="submit" size="icon" loading={loading} disabled={!inputText.trim()}>
+                    <Button type="submit" size="icon" className="shrink-0" loading={loading} disabled={!inputText.trim()}>
                         {!loading && <Send className="h-4 w-4" />}
                     </Button>
                 </form>

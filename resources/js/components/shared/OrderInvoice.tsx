@@ -1,5 +1,6 @@
 import React from 'react';
 import { usePage } from '@inertiajs/react';
+import { QrCodeSvg } from '@/components/shared/QrCodeSvg';
 import { formatPrice } from '@/lib/utils';
 import type { PageProps } from '@/types';
 
@@ -19,6 +20,9 @@ export interface InvoiceOrder {
     created_at: string;
     items: Array<{
         id: number;
+        product_id?: number | null;
+        product_slug?: string | null;
+        product?: { id: number; slug: string } | null;
         product_name: string;
         variant_name?: string | null;
         unit_price: number;
@@ -154,9 +158,25 @@ export function OrderInvoice({ order }: { order: InvoiceOrder }) {
                 </div>
             </div>
 
-            {/* Minimal Footer */}
-            <div className="border-t border-slate-200 px-6 py-4 text-center text-xs text-slate-500 sm:px-8">
-                Thank you for shopping with {app.name}. This is a computer-generated invoice.
+            {/* Minimal Footer with Company QR */}
+            <div className="flex items-center justify-between gap-4 border-t border-slate-200 px-6 py-4 text-xs text-slate-500 sm:px-8">
+                <div>
+                    <div className="font-semibold text-slate-700">{app.name}</div>
+                    <div>Thank you for shopping with {app.name}. Scan QR to verify invoice.</div>
+                </div>
+                <QrCodeSvg
+                    value={(() => {
+                        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                        const firstItem = order.items?.[0];
+                        const slug = firstItem?.product_slug ?? firstItem?.product?.slug;
+                        if (slug) {
+                            return `${origin}/products/${slug}`;
+                        }
+                        return `${origin}/products?search=${encodeURIComponent(firstItem?.product_name ?? order.order_number)}`;
+                    })()}
+                    size={56}
+                    className="shrink-0 border border-slate-200"
+                />
             </div>
         </div>
     );

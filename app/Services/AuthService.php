@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AdminNotification;
 use App\Models\User;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use Illuminate\Http\Request;
@@ -45,6 +46,17 @@ class AuthService
                 'phone' => $user->phone,
                 'email' => $user->email,
             ], $request);
+
+            AdminNotification::query()->create([
+                'type' => 'customer',
+                'title' => "New Customer: {$user->name}",
+                'message' => "{$user->name} ({$user->phone}) registered on VoxCart AI.",
+                'payload' => [
+                    'user_id' => $user->id,
+                    'phone' => $user->phone,
+                ],
+                'link' => '/admin/customers',
+            ]);
 
             DB::commit();
 

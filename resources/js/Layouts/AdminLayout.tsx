@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Head, Link, usePage, router } from '@inertiajs/react';
+import axios from 'axios';
 import {
     LayoutDashboard,
     Package,
@@ -13,11 +14,16 @@ import {
     Truck,
     Bot,
     Settings,
+    Star,
     LogOut,
     Store,
     ChevronDown,
     Menu,
     X,
+    Bell,
+    UserPlus,
+    CheckCheck,
+    History,
     type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -55,6 +61,7 @@ const navItems: NavItem[] = [
             { label: 'Categories', href: '/admin/categories', icon: FolderTree },
             { label: 'Brands', href: '/admin/brands', icon: Tag },
             { label: 'Inventory', href: '/admin/inventory', icon: Boxes },
+            { label: 'Reviews', href: '/admin/reviews', icon: Star },
         ],
     },
     {
@@ -63,6 +70,7 @@ const navItems: NavItem[] = [
         icon: ShoppingCart,
         children: [
             { label: 'Orders', href: '/admin/orders', icon: ShoppingCart },
+            { label: 'Marketing Leads', href: '/admin/leads', icon: UserPlus },
             { label: 'Payments', href: '/admin/payments', icon: CreditCard },
             { label: 'Shipping', href: '/admin/shipping', icon: Truck },
             { label: 'Coupons', href: '/admin/coupons', icon: Ticket },
@@ -70,6 +78,7 @@ const navItems: NavItem[] = [
     },
     { id: 'customers', label: 'Customers', href: '/admin/customers', icon: Users },
     { id: 'ai', label: 'Voice AI', href: '/admin/ai', icon: Bot },
+    { id: 'audit', label: 'Activity Logs', href: '/admin/audit-logs', icon: History },
     { id: 'settings', label: 'Settings', href: '/admin/settings', icon: Settings },
 ];
 
@@ -87,11 +96,75 @@ export function AdminLayout({ title, subtitle, headerActions, children }: AdminL
     const [openGroup, setOpenGroup] = useState<string | null>(activeParentId);
     const [mobileOpen, setMobileOpen] = useState(false);
 
+    const [notifOpen, setNotifOpen] = useState(false);
+    const [unreadCount, setUnreadCount] = useState(0);
+    const [notifications, setNotifications] = useState<
+        Array<{
+            id: number;
+            type: string;
+            title: string;
+            message: string;
+            link: string | null;
+            is_read: boolean;
+            created_at: string;
+        }>
+    >([]);
+    const notifRef = useRef<HTMLDivElement | null>(null);
+
     useEffect(() => {
         if (activeParentId) {
             setOpenGroup(activeParentId);
         }
     }, [activeParentId]);
+
+    useEffect(() => {
+        let active = true;
+        const fetchNotifs = () => {
+            axios
+                .get('/admin/notifications/poll')
+                .then((res) => {
+                    if (!active) return;
+                    setUnreadCount(Number(res.data?.unread_count ?? 0));
+                    setNotifications(res.data?.notifications ?? []);
+                })
+                .catch(() => {});
+        };
+
+        fetchNotifs();
+        const interval = window.setInterval(fetchNotifs, 5000);
+        return () => {
+            active = false;
+            window.clearInterval(interval);
+        };
+    }, []);
+
+    useEffect(() => {
+        const handleClickOutside = (event: MouseEvent) => {
+            if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+                setNotifOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
+    const handleNotificationClick = async (n: { id: number; link: string | null; is_read: boolean }) => {
+        setNotifOpen(false);
+        if (!n.is_read) {
+            setUnreadCount((c) => Math.max(0, c - 1));
+            setNotifications((prev) => prev.filter((item) => item.id !== n.id));
+            axios.post(`/admin/notifications/${n.id}/read`).catch(() => {});
+        }
+        if (n.link) {
+            router.visit(n.link);
+        }
+    };
+
+    const handleMarkAllRead = () => {
+        setUnreadCount(0);
+        setNotifications([]);
+        axios.post('/admin/notifications/read-all').catch(() => {});
+    };
 
     const handleToggleGroup = (id: string) => {
         setOpenGroup((prev) => (prev === id ? null : id));
@@ -225,7 +298,7 @@ export function AdminLayout({ title, subtitle, headerActions, children }: AdminL
     );
 
     return (
-        <div className="min-h-screen bg-slate-50 text-foreground print:bg-white">
+        <div className="min-h-screen bg-slate-50 text-foreground print:min-h-0 print:bg-white">
             <Head title={`${title} — Admin | ${app.name}`} />
 
             <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-800 lg:block print:hidden">
@@ -260,15 +333,99 @@ export function AdminLayout({ title, subtitle, headerActions, children }: AdminL
                 </button>
             </div>
 
-            <div className="flex min-h-screen flex-col lg:pl-64 print:pl-0">
+            <div className="flex min-h-screen flex-col lg:pl-64 print:min-h-0 print:pl-0">
                 <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 print:hidden">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <h1 className="text-lg font-bold text-slate-800 sm:text-xl">{title}</h1>
                             {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            {headerActions ?? (
+                        <div className="flex items-center gap-3 shrink-0">
+                            {headerActions}
+
+                            {/* Real-time Notification Bell */}
+                            <div ref={notifRef} className="relative">
+                                <button
+                                    type="button"
+                                    onClick={() => setNotifOpen((prev) => !prev)}
+                                    className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50"
+                                    aria-label="Admin notifications"
+                                >
+                                    <Bell className="h-4 w-4" />
+                                    {unreadCount > 0 && (
+                                        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                                            {unreadCount > 99 ? '99+' : unreadCount}
+                                        </span>
+                                    )}
+                                </button>
+
+                                {notifOpen && (
+                                    <div className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-xl border border-border bg-card shadow-xl sm:w-96">
+                                        <div className="flex items-center justify-between border-b border-border bg-slate-50 px-4 py-2.5">
+                                            <span className="text-xs font-bold text-foreground">
+                                                Live Notifications ({unreadCount} unread)
+                                            </span>
+                                            {unreadCount > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleMarkAllRead}
+                                                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
+                                                >
+                                                    <CheckCheck className="h-3.5 w-3.5" /> Mark all read
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        <div className="max-h-80 divide-y divide-border overflow-y-auto">
+                                            {notifications.length === 0 ? (
+                                                <div className="py-8 text-center text-xs text-muted-foreground">
+                                                    No notifications yet.
+                                                </div>
+                                            ) : (
+                                                notifications.map((n) => (
+                                                    <button
+                                                        key={n.id}
+                                                        type="button"
+                                                        onClick={() => handleNotificationClick(n)}
+                                                        className={`w-full cursor-pointer px-4 py-3 text-left transition-colors hover:bg-slate-50 ${
+                                                            !n.is_read ? 'bg-indigo-50/50' : 'bg-white'
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span
+                                                                className={`text-xs font-semibold ${
+                                                                    n.type === 'incomplete_lead'
+                                                                        ? 'text-amber-700'
+                                                                        : n.type === 'review'
+                                                                          ? 'text-indigo-700'
+                                                                          : n.type === 'customer'
+                                                                            ? 'text-emerald-700'
+                                                                            : 'text-foreground'
+                                                                }`}
+                                                            >
+                                                                {n.title}
+                                                            </span>
+                                                            {!n.is_read && (
+                                                                <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
+                                                            )}
+                                                        </div>
+                                                        <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">
+                                                            {n.message}
+                                                        </p>
+                                                        {(n as { time_ago?: string }).time_ago && (
+                                                            <p className="mt-1 text-[10px] font-medium text-slate-400">
+                                                                {(n as { time_ago?: string }).time_ago}
+                                                            </p>
+                                                        )}
+                                                    </button>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {!headerActions && (
                                 <span className="hidden text-xs font-medium text-slate-500 sm:inline">
                                     {auth.user?.email || auth.user?.phone}
                                 </span>
@@ -276,7 +433,7 @@ export function AdminLayout({ title, subtitle, headerActions, children }: AdminL
                         </div>
                     </div>
                 </header>
-                <main className="flex-1 p-4 sm:p-6">{children}</main>
+                <main className="flex-1 p-4 sm:p-6 print:p-0">{children}</main>
             </div>
         </div>
     );

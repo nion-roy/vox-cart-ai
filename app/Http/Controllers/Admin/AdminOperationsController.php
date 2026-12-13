@@ -3,18 +3,31 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdminNotification;
+use App\Models\AuditLog;
+use App\Models\CheckoutLead;
 use App\Models\Coupon;
 use App\Models\Payment;
+use App\Models\Product;
+use App\Models\ProductReview;
 use App\Models\Setting;
 use App\Models\ShippingMethod;
 use App\Models\User;
+use App\Services\AuditService;
+use App\Services\CheckoutLeadService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class AdminOperationsController extends Controller
 {
+    public function __construct(
+        private readonly AuditService $audit,
+        private readonly CheckoutLeadService $leadService,
+    ) {}
     public function customers(Request $request): Response
     {
         $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
@@ -49,11 +62,22 @@ class AdminOperationsController extends Controller
         ]);
     }
 
-    public function toggleCustomerStatus(User $customer): RedirectResponse
+    public function toggleCustomerStatus(Request $request, User $customer): RedirectResponse
     {
+        $oldStatus = $customer->status;
+        $newStatus = $oldStatus === 'active' ? 'suspended' : 'active';
         $customer->update([
-            'status' => $customer->status === 'active' ? 'suspended' : 'active',
+            'status' => $newStatus,
         ]);
+
+        $this->audit->log(
+            'customer.status_toggled',
+            $request->user(),
+            $customer,
+            ['status' => $oldStatus],
+            ['status' => $newStatus, 'customer_phone' => $customer->phone],
+            $request,
+        );
 
         return back()->with('success', "Customer status updated to {$customer->status}.");
     }
@@ -140,6 +164,286 @@ class AdminOperationsController extends Controller
         return back()->with('success', 'Shipping method added.');
     }
 
+    public function reviews(Request $request): Response
+    {
+        $status = trim((string) $request->input('status', ''));
+
+        $reviews = ProductReview::query()
+            ->select(['id', 'product_id', 'user_id', 'rating', 'title', 'comment', 'admin_reply', 'replied_at', 'is_approved', 'is_verified_purchase', 'created_at'])
+            ->with(['product:id,name,slug', 'user:id,name,phone'])
+            ->when($status === 'pending', fn ($q) => $q->where('is_approved', false))
+            ->when($status === 'approved', fn ($q) => $q->where('is_approved', true))
+            ->latest('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        return Inertia::render('Admin/Reviews', [
+            'reviews' => $reviews,
+            'filters' => ['status' => $status],
+        ]);
+    }
+
+    public function toggleReviewApproval(Request $request, ProductReview $review): RedirectResponse
+    {
+        $oldApproved = $review->is_approved;
+        DB::transaction(function () use ($review): void {
+            $review->update(['is_approved' => ! $review->is_approved]);
+            $this->recalculateProductRating($review->product_id);
+        });
+
+        $this->audit->log(
+            'review.approval_toggled',
+            $request->user(),
+            $review,
+            ['is_approved' => $oldApproved],
+            ['is_approved' => ! $oldApproved],
+            $request,
+        );
+
+        return back()->with('success', $review->is_approved ? 'Review approved.' : 'Review set to pending.');
+    }
+
+    public function replyReview(Request $request, ProductReview $review): RedirectResponse
+    {
+        $validated = $request->validate([
+            'admin_reply' => ['required', 'string', 'max:1000'],
+        ]);
+
+        DB::transaction(function () use ($review, $validated, $request): void {
+            $review->update([
+                'admin_reply' => trim($validated['admin_reply']),
+                'replied_at' => now(),
+                'replied_by' => $request->user()->id,
+                'is_approved' => true,
+            ]);
+            $this->recalculateProductRating($review->product_id);
+        });
+
+        $this->audit->log(
+            'review.replied',
+            $request->user(),
+            $review,
+            null,
+            ['admin_reply' => trim($validated['admin_reply'])],
+            $request,
+        );
+
+        return back()->with('success', 'Reply saved and review approved.');
+    }
+
+    public function destroyReview(Request $request, ProductReview $review): RedirectResponse
+    {
+        $this->audit->log('review.deleted', $request->user(), $review, ['comment' => $review->comment], null, $request);
+
+        DB::transaction(function () use ($review): void {
+            $productId = $review->product_id;
+            $review->delete();
+            $this->recalculateProductRating($productId);
+        });
+
+        return back()->with('success', 'Review deleted.');
+    }
+
+    private function recalculateProductRating(int $productId): void
+    {
+        $stats = ProductReview::query()
+            ->where('product_id', $productId)
+            ->where('is_approved', true)
+            ->selectRaw('COUNT(*) as total, AVG(rating) as avg_rating')
+            ->first();
+
+        Product::query()->where('id', $productId)->update([
+            'reviews_count' => (int) ($stats?->total ?? 0),
+            'rating_avg' => round((float) ($stats?->avg_rating ?? 0), 2),
+        ]);
+    }
+
+    public function pollNotifications(): JsonResponse
+    {
+        $notifications = AdminNotification::query()
+            ->select(['id', 'type', 'title', 'message', 'payload', 'link', 'is_read', 'created_at'])
+            ->unread()
+            ->latest('id')
+            ->limit(20)
+            ->get()
+            ->map(fn (AdminNotification $n): array => [
+                'id' => $n->id,
+                'type' => $n->type,
+                'title' => $n->title,
+                'message' => $n->message,
+                'payload' => $n->payload,
+                'link' => $n->link,
+                'is_read' => $n->is_read,
+                'created_at' => $n->created_at?->toIso8601String(),
+                'time_ago' => $n->created_at?->diffForHumans(),
+            ]);
+
+        $unreadCount = AdminNotification::query()->unread()->count();
+
+        return response()->json([
+            'unread_count' => $unreadCount,
+            'notifications' => $notifications,
+        ]);
+    }
+
+    public function markNotificationRead(AdminNotification $notification): JsonResponse
+    {
+        if (! $notification->is_read) {
+            $notification->update([
+                'is_read' => true,
+                'read_at' => now(),
+            ]);
+        }
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function markAllNotificationsRead(): JsonResponse
+    {
+        AdminNotification::query()->unread()->update([
+            'is_read' => true,
+            'read_at' => now(),
+        ]);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function leads(Request $request): Response
+    {
+        $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page')
+            : 15;
+
+        $search = trim((string) $request->input('search', ''));
+        $status = trim((string) $request->input('status', ''));
+
+        $leads = CheckoutLead::query()
+            ->select(['id', 'customer_name', 'customer_phone', 'customer_email', 'address_line_1', 'district', 'city', 'cart_items', 'cart_total', 'status', 'converted_order_id', 'last_activity_at', 'created_at'])
+            ->with('convertedOrder:id,order_number')
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($q) use ($search): void {
+                    $q->where('customer_phone', 'like', "%{$search}%")
+                        ->orWhere('customer_name', 'like', "%{$search}%")
+                        ->orWhere('city', 'like', "%{$search}%");
+                });
+            })
+            ->when(
+                in_array($status, ['incomplete', 'contacted', 'converted', 'lost'], true),
+                fn ($q) => $q->where('status', $status),
+                fn ($q) => $q->where('status', '!=', 'converted')
+            )
+            ->latest('last_activity_at')
+            ->latest('id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return Inertia::render('Admin/Leads', [
+            'leads' => $leads,
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+                'per_page' => $perPage,
+            ],
+        ]);
+    }
+
+    public function updateLeadStatus(Request $request, CheckoutLead $lead): RedirectResponse
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:incomplete,contacted,converted,lost'],
+        ]);
+
+        if ($validated['status'] === 'converted' && ! $lead->converted_order_id) {
+            $order = $this->leadService->convertToOrder($lead, $request->user());
+
+            return redirect()
+                ->route('admin.orders.details', $order->order_number)
+                ->with('success', "Lead converted to new Order #{$order->order_number}.");
+        }
+
+        $oldStatus = $lead->status;
+        $lead->update(['status' => $validated['status']]);
+
+        $this->audit->log(
+            'lead.status_updated',
+            $request->user(),
+            $lead,
+            ['status' => $oldStatus],
+            ['status' => $validated['status'], 'phone' => $lead->customer_phone],
+            $request,
+        );
+
+        return back()->with('success', "Lead {$lead->customer_phone} marked as {$validated['status']}.");
+    }
+
+    public function convertLeadToOrder(Request $request, CheckoutLead $lead): RedirectResponse
+    {
+        $order = $this->leadService->convertToOrder($lead, $request->user());
+
+        return redirect()
+            ->route('admin.orders.details', $order->order_number)
+            ->with('success', "Lead converted to new Order #{$order->order_number}.");
+    }
+
+    public function bulkLeadAction(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1'],
+            'lead_ids.*' => ['integer', 'exists:checkout_leads,id'],
+            'action' => ['required', 'in:convert,incomplete,contacted,converted,lost'],
+        ]);
+
+        $leadIds = array_map('intval', $validated['lead_ids']);
+        $action = (string) $validated['action'];
+
+        if (in_array($action, ['convert', 'converted'], true)) {
+            $count = $this->leadService->bulkConvert($leadIds, $request->user());
+
+            return redirect()
+                ->route('admin.orders')
+                ->with('success', "{$count} lead(s) converted to new Orders.");
+        }
+
+        $count = $this->leadService->bulkUpdateStatus($leadIds, $action, $request->user());
+
+        return back()->with('success', "{$count} lead(s) marked as {$action}.");
+    }
+
+    public function auditLogs(Request $request): Response
+    {
+        $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page')
+            : 15;
+
+        $search = trim((string) $request->input('search', ''));
+        $category = trim((string) $request->input('category', ''));
+
+        $logs = AuditLog::query()
+            ->select(['id', 'user_id', 'event', 'auditable_type', 'auditable_id', 'old_values', 'new_values', 'ip_address', 'created_at'])
+            ->with('user:id,name,phone,email')
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($q) use ($search): void {
+                    $q->where('event', 'like', "%{$search}%")
+                        ->orWhere('ip_address', 'like', "%{$search}%")
+                        ->orWhere('auditable_type', 'like', "%{$search}%")
+                        ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%")->orWhere('phone', 'like', "%{$search}%"));
+                });
+            })
+            ->when($category !== '', fn ($q) => $q->where('event', 'like', "{$category}.%"))
+            ->latest('id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return Inertia::render('Admin/AuditLogs', [
+            'logs' => $logs,
+            'filters' => [
+                'search' => $search,
+                'category' => $category,
+                'per_page' => $perPage,
+            ],
+        ]);
+    }
+
     public function settings(): Response
     {
         $settings = Setting::query()
@@ -176,6 +480,15 @@ class AdminOperationsController extends Controller
                 'value' => $validated['value'],
                 'is_public' => false,
             ]
+        );
+
+        $this->audit->log(
+            'settings.updated',
+            $request->user(),
+            null,
+            null,
+            ['group' => $validated['group'], 'key' => $validated['key']],
+            $request,
         );
 
         return back()->with('success', 'Setting saved.');

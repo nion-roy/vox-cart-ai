@@ -18,7 +18,9 @@ class ProductResource extends JsonResource
             : 0;
 
         $primaryImage = $this->relationLoaded('images')
-            ? ($this->images->firstWhere('is_primary', true)?->url ?? $this->images->first()?->url)
+            ? ($this->images->where('media_type', '!=', 'video')->firstWhere('is_primary', true)?->url
+                ?? $this->images->where('media_type', '!=', 'video')->first()?->url
+                ?? $this->images->first()?->url)
             : null;
 
         return [
@@ -37,11 +39,20 @@ class ProductResource extends JsonResource
             'reviews_count' => (int) $this->reviews_count,
             'available_stock' => $availableStock,
             'primary_image' => $primaryImage,
-            'category' => new CategoryResource($this->whenLoaded('category')),
-            'brand' => new BrandResource($this->whenLoaded('brand')),
+            'category' => $this->whenLoaded('category', fn () => [
+                'id' => $this->category->id,
+                'name' => $this->category->name,
+                'slug' => $this->category->slug,
+            ]),
+            'brand' => $this->whenLoaded('brand', fn () => [
+                'id' => $this->brand->id,
+                'name' => $this->brand->name,
+                'slug' => $this->brand->slug,
+            ]),
             'images' => $this->whenLoaded('images', fn () => $this->images->map(fn ($img) => [
                 'id' => $img->id,
                 'url' => $img->url,
+                'media_type' => $img->media_type ?? 'image',
                 'alt_text' => $img->alt_text,
                 'is_primary' => (bool) $img->is_primary,
             ])),
@@ -53,6 +64,17 @@ class ProductResource extends JsonResource
                 'sale_price' => $v->sale_price !== null ? (float) $v->sale_price : null,
                 'attributes' => $v->attributes ?? [],
                 'available_stock' => $v->inventory ? $v->inventory->available_quantity : 0,
+            ])),
+            'reviews' => $this->whenLoaded('reviews', fn () => $this->reviews->map(fn ($r) => [
+                'id' => $r->id,
+                'rating' => (int) $r->rating,
+                'title' => $r->title,
+                'comment' => $r->comment,
+                'admin_reply' => $r->admin_reply,
+                'replied_at' => $r->replied_at?->format('M d, Y'),
+                'is_verified_purchase' => (bool) $r->is_verified_purchase,
+                'author_name' => $r->user?->name ?? 'Verified Customer',
+                'created_at' => $r->created_at?->format('M d, Y'),
             ])),
         ];
     }

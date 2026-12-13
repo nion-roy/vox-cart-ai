@@ -35,9 +35,17 @@ export function Footer() {
                             </Link>
                         </li>
                         <li>
-                            <Link href="/cart" className="hover:text-foreground">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (typeof window !== 'undefined') {
+                                        window.dispatchEvent(new CustomEvent('voxcart:open-cart'));
+                                    }
+                                }}
+                                className="hover:text-foreground"
+                            >
                                 Shopping Cart
-                            </Link>
+                            </button>
                         </li>
                     </ul>
                 </div>

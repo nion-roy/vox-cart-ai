@@ -34,6 +34,10 @@ class AuthController extends Controller
             $request,
         );
 
+        if ($request->boolean('stay_on_page')) {
+            return back()->with('success', 'Signed in successfully.');
+        }
+
         if ($user->isAdmin()) {
             return redirect()->intended(route('admin.dashboard'));
         }
@@ -50,14 +54,23 @@ class AuthController extends Controller
     {
         $this->authService->register($request->validated(), $request);
 
+        if ($request->boolean('stay_on_page')) {
+            return back()->with('success', 'Welcome to VoxCart AI!');
+        }
+
         return redirect()->route('home')->with('success', 'Welcome to VoxCart AI!');
     }
 
     public function logout(Request $request): RedirectResponse
     {
+        $previousPath = (string) parse_url(url()->previous(), PHP_URL_PATH);
         $this->authService->logout($request);
 
-        return redirect()->route('home');
+        if (str_starts_with($previousPath, '/admin') || str_starts_with($previousPath, '/account') || str_starts_with($previousPath, '/orders')) {
+            return redirect()->route('home');
+        }
+
+        return back();
     }
 
     public function sendOtp(Request $request): RedirectResponse

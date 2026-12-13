@@ -21,6 +21,8 @@ class CheckoutService
         private readonly CartService $cartService,
         private readonly InventoryService $inventoryService,
         private readonly CouponService $couponService,
+        private readonly CheckoutLeadService $leadService,
+        private readonly AuditService $audit,
     ) {}
 
     /**
@@ -152,6 +154,13 @@ class CheckoutService
                 'discount_amount' => 0,
                 'tax_amount' => 0,
                 'grand_total' => 0,
+            ]);
+
+            $this->leadService->handleOrderPlaced($order, $user, $guestToken);
+            $this->audit->log('order.placed', $user, $order, null, [
+                'order_number' => $order->order_number,
+                'grand_total' => (float) $order->grand_total,
+                'payment_method' => $order->payment_method,
             ]);
 
             DB::commit();

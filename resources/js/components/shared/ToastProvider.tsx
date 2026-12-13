@@ -28,7 +28,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         (title: string, description?: string, variant: ToastVariant = 'info') => {
             const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             setItems((prev) => [...prev, { id, title, description, variant }]);
-            setTimeout(() => dismiss(id), 4500);
+            setTimeout(() => dismiss(id), 2000);
         },
         [dismiss]
     );
@@ -38,13 +38,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             {children}
             <div
                 aria-live="polite"
-                className="fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
+                className="pointer-events-none fixed top-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
             >
                 {items.map((item) => (
                     <div
                         key={item.id}
                         className={cn(
-                            'flex items-start gap-3 rounded-xl border bg-card p-4 shadow-lg transition-all',
+                            'pointer-events-auto flex items-start gap-3 rounded-xl border bg-card p-4 shadow-lg transition-all',
                             item.variant === 'success' && 'border-emerald-200',
                             item.variant === 'error' && 'border-red-200',
                             item.variant === 'info' && 'border-border'

@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AddressController;
 use App\Http\Controllers\Api\V1\CartController;
 use App\Http\Controllers\Api\V1\CheckoutController;
+use App\Http\Controllers\Api\V1\CourierWebhookController;
 use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\PaymentController;
 use App\Http\Controllers\Api\V1\ProductController;
@@ -42,6 +43,7 @@ Route::prefix('v1')->group(function (): void {
     });
 
     Route::post('/payments/webhook/{provider}', [PaymentController::class, 'webhook']);
+    Route::post('/couriers/webhook/{provider}', [CourierWebhookController::class, 'webhook']);
 
     Route::middleware(['auth:sanctum', 'throttle:api'])->group(function (): void {
         Route::get('/orders', [OrderController::class, 'index']);

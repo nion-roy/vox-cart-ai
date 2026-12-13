@@ -37,6 +37,8 @@ class CartPageController extends Controller
             $this->cartService->resolveGuestToken($request),
         );
 
+        abort_if($cart->items->isEmpty(), 404);
+
         $shippingMethods = ShippingMethod::query()->active()->get(['id', 'name', 'code', 'charge', 'estimated_days']);
         $addresses = $request->user()?->addresses()->get() ?? [];
 

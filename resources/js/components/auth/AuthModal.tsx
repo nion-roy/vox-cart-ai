@@ -22,6 +22,7 @@ export function AuthModal({ open, initialMode = 'login', onOpenChange }: AuthMod
         email: '',
         password: '',
         remember: false,
+        stay_on_page: true,
     });
 
     const registerForm = useForm({
@@ -30,6 +31,7 @@ export function AuthModal({ open, initialMode = 'login', onOpenChange }: AuthMod
         email: '',
         password: '',
         password_confirmation: '',
+        stay_on_page: true,
     });
 
     const otpSendForm = useForm({
@@ -82,6 +84,7 @@ export function AuthModal({ open, initialMode = 'login', onOpenChange }: AuthMod
     const submitLogin = (e: React.FormEvent) => {
         e.preventDefault();
         loginForm.post('/login', {
+            preserveScroll: true,
             onSuccess: () => onOpenChange(false),
         });
     };
@@ -89,6 +92,7 @@ export function AuthModal({ open, initialMode = 'login', onOpenChange }: AuthMod
     const submitRegister = (e: React.FormEvent) => {
         e.preventDefault();
         registerForm.post('/register', {
+            preserveScroll: true,
             onSuccess: () => onOpenChange(false),
         });
     };
@@ -131,8 +135,8 @@ export function AuthModal({ open, initialMode = 'login', onOpenChange }: AuthMod
     return (
         <Dialog.Root open={open} onOpenChange={onOpenChange}>
             <Dialog.Portal>
-                <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/50" />
-                <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-2xl">
+                <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-2xs transition-opacity duration-200 data-[state=open]:opacity-100 data-[state=closed]:opacity-0" />
+                <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-2xl transition-all duration-200 data-[state=open]:scale-100 data-[state=open]:opacity-100 data-[state=closed]:scale-95 data-[state=closed]:opacity-0">
                     <div className="flex items-start justify-between gap-4">
                         <div>
                             <Dialog.Title className="text-xl font-bold text-foreground">

@@ -11,9 +11,10 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class Order extends Model
 {
     public const VALID_TRANSITIONS = [
-        'pending' => ['confirmed', 'processing', 'cancelled'],
-        'confirmed' => ['processing', 'packed', 'cancelled'],
-        'processing' => ['packed', 'shipped', 'cancelled'],
+        'pending' => ['confirmed', 'on_hold', 'processing', 'cancelled'],
+        'confirmed' => ['on_hold', 'processing', 'packed', 'cancelled'],
+        'on_hold' => ['confirmed', 'processing', 'cancelled'],
+        'processing' => ['on_hold', 'packed', 'shipped', 'cancelled'],
         'packed' => ['shipped', 'cancelled'],
         'shipped' => ['out_for_delivery', 'delivered'],
         'out_for_delivery' => ['delivered', 'returned'],
@@ -43,6 +44,7 @@ class Order extends Model
         'tax_amount',
         'grand_total',
         'notes',
+        'follow_up_at',
         'confirmed_at',
         'cancelled_at',
         'cancellation_reason',
@@ -58,6 +60,7 @@ class Order extends Model
             'grand_total' => 'decimal:2',
             'confirmed_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'follow_up_at' => 'date:Y-m-d',
         ];
     }
 

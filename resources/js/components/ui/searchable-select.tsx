@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -37,8 +38,28 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
+    const [coords, setCoords] = useState<{ top: number; left: number; width: number; openUpward: boolean }>({
+        top: 0,
+        left: 0,
+        width: 0,
+        openUpward: false,
+    });
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const dropdownRef = useRef<HTMLDivElement | null>(null);
     const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+    const updatePosition = useCallback(() => {
+        if (!containerRef.current) return;
+        const rect = containerRef.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const openUpward = spaceBelow < 240 && rect.top > 240;
+        setCoords({
+            top: openUpward ? rect.top - 6 : rect.bottom + 6,
+            left: rect.left,
+            width: Math.max(rect.width, 180),
+            openUpward,
+        });
+    }, []);
 
     const selectedOption = useMemo(
         () => options.find((opt) => opt.value === value) ?? null,
@@ -58,7 +79,12 @@ export function SearchableSelect({
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+            const target = event.target as Node;
+            if (
+                containerRef.current &&
+                !containerRef.current.contains(target) &&
+                (!dropdownRef.current || !dropdownRef.current.contains(target))
+            ) {
                 setOpen(false);
             }
         };
@@ -69,9 +95,16 @@ export function SearchableSelect({
     useEffect(() => {
         if (open) {
             setQuery('');
+            updatePosition();
             setTimeout(() => searchInputRef.current?.focus(), 20);
+            window.addEventListener('scroll', updatePosition, true);
+            window.addEventListener('resize', updatePosition);
+            return () => {
+                window.removeEventListener('scroll', updatePosition, true);
+                window.removeEventListener('resize', updatePosition);
+            };
         }
-    }, [open]);
+    }, [open, updatePosition]);
 
     return (
         <div ref={containerRef} className={cn('relative w-full', className)}>
@@ -107,54 +140,68 @@ export function SearchableSelect({
                 </span>
             </button>
 
-            {open && (
-                <div className="absolute left-0 right-0 z-50 mt-1.5 overflow-hidden rounded-xl border border-border bg-card shadow-lg">
-                    <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-                        <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <input
-                            ref={searchInputRef}
-                            type="text"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            placeholder={searchPlaceholder}
-                            className="w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-xs"
-                        />
-                    </div>
-                    <div className="max-h-56 overflow-y-auto p-1">
-                        {filteredOptions.length === 0 ? (
-                            <p className="px-3 py-4 text-center text-xs text-muted-foreground">{emptyText}</p>
-                        ) : (
-                            filteredOptions.map((opt) => {
-                                const isSelected = opt.value === value;
-                                return (
-                                    <button
-                                        key={opt.value}
-                                        type="button"
-                                        onClick={() => {
-                                            onChange(opt.value);
-                                            setOpen(false);
-                                        }}
-                                        className={cn(
-                                            'flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent',
-                                            isSelected && 'bg-primary/5 font-medium text-primary'
-                                        )}
-                                    >
-                                        <div className="min-w-0">
-                                            <p className="truncate">{opt.label}</p>
-                                            {opt.description && (
-                                                <p className="truncate text-[11px] text-muted-foreground">
-                                                    {opt.description}
-                                                </p>
+            {open &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        ref={dropdownRef}
+                        style={{
+                            position: 'fixed',
+                            top: coords.top,
+                            left: coords.left,
+                            width: coords.width,
+                            transform: coords.openUpward ? 'translateY(-100%)' : undefined,
+                            zIndex: 9999,
+                        }}
+                        className="overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+                    >
+                        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <input
+                                ref={searchInputRef}
+                                type="text"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                placeholder={searchPlaceholder}
+                                className="w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-xs"
+                            />
+                        </div>
+                        <div className="max-h-56 overflow-y-auto p-1">
+                            {filteredOptions.length === 0 ? (
+                                <p className="px-3 py-4 text-center text-xs text-muted-foreground">{emptyText}</p>
+                            ) : (
+                                filteredOptions.map((opt) => {
+                                    const isSelected = opt.value === value;
+                                    return (
+                                        <button
+                                            key={opt.value}
+                                            type="button"
+                                            onClick={() => {
+                                                onChange(opt.value);
+                                                setOpen(false);
+                                            }}
+                                            className={cn(
+                                                'flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent',
+                                                isSelected && 'bg-primary/5 font-medium text-primary'
                                             )}
-                                        </div>
-                                        {isSelected && <Check className="h-4 w-4 shrink-0 text-primary" />}
-                                    </button>
-                                );
-                            })
-                        )}
-                    </div>
-                </div>
-            )}
+                                        >
+                                            <div className="min-w-0">
+                                                <p className="truncate">{opt.label}</p>
+                                                {opt.description && (
+                                                    <p className="truncate text-[11px] text-muted-foreground">
+                                                        {opt.description}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            {isSelected && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                                        </button>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </div>,
+                    document.body
+                )}
         </div>
     );
 }

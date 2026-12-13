@@ -13,6 +13,9 @@ class ProductReview extends Model
         'rating',
         'title',
         'comment',
+        'admin_reply',
+        'replied_at',
+        'replied_by',
         'is_verified_purchase',
         'is_approved',
     ];
@@ -22,7 +25,13 @@ class ProductReview extends Model
         return [
             'is_verified_purchase' => 'boolean',
             'is_approved' => 'boolean',
+            'replied_at' => 'datetime',
         ];
+    }
+
+    public function repliedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'replied_by');
     }
 
     public function product(): BelongsTo

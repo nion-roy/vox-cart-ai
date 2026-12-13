@@ -7,6 +7,7 @@ use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Inventory;
 use App\Models\Product;
+use App\Models\ProductImage;
 use App\Services\CatalogService;
 use App\Services\InventoryService;
 use Illuminate\Http\RedirectResponse;
@@ -102,6 +103,8 @@ class AdminCatalogController extends Controller
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'quantity' => ['required', 'integer', 'min:0'],
             'short_description' => ['nullable', 'string', 'max:500'],
+            'image_url' => ['nullable', 'url', 'max:500'],
+            'video_url' => ['nullable', 'url', 'max:500'],
         ]);
 
         DB::transaction(function () use ($validated): void {
@@ -116,6 +119,28 @@ class AdminCatalogController extends Controller
                 'short_description' => $validated['short_description'] ?? null,
                 'status' => 'active',
             ]);
+
+            if (! empty($validated['image_url'])) {
+                ProductImage::query()->create([
+                    'product_id' => $product->id,
+                    'url' => $validated['image_url'],
+                    'media_type' => 'image',
+                    'alt_text' => $product->name,
+                    'is_primary' => true,
+                    'sort_order' => 0,
+                ]);
+            }
+
+            if (! empty($validated['video_url'])) {
+                ProductImage::query()->create([
+                    'product_id' => $product->id,
+                    'url' => $validated['video_url'],
+                    'media_type' => 'video',
+                    'alt_text' => $product->name.' video',
+                    'is_primary' => empty($validated['image_url']),
+                    'sort_order' => 1,
+                ]);
+            }
 
             Inventory::query()->create([
                 'product_id' => $product->id,

@@ -61,9 +61,35 @@
 @layer base {
     * {
         @apply border-border;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+    }
+    *::-webkit-scrollbar {
+        display: none;
     }
     body {
         @apply bg-background text-foreground;
+    }
+    button,
+    [role='button'],
+    a,
+    img,
+    svg {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+    }
+    input,
+    textarea,
+    [contenteditable='true'] {
+        -webkit-user-select: text;
+        user-select: text;
+    }
+    button:not(:disabled),
+    [role='button']:not([aria-disabled='true']),
+    a[href],
+    select:not(:disabled) {
+        cursor: pointer;
     }
     input:focus,
     textarea:focus,
@@ -71,6 +97,15 @@
         outline: none !important;
         box-shadow: none !important;
         border-color: var(--primary);
+    }
+    input[type='number']::-webkit-outer-spin-button,
+    input[type='number']::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+    input[type='number'] {
+        -moz-appearance: textfield;
+        appearance: textfield;
     }
 }
 

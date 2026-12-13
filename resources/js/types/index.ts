@@ -34,6 +34,8 @@ export interface PageProps {
     };
     flash: FlashMessages;
     cart_count?: number;
+    nav_categories?: CategorySummary[];
+    nav_brands?: BrandSummary[];
     [key: string]: unknown;
 }
 
@@ -56,6 +58,7 @@ export interface BrandSummary {
 export interface ProductImage {
     id: number;
     url: string;
+    media_type?: 'image' | 'video';
     alt_text?: string | null;
     is_primary: boolean;
 }
@@ -68,6 +71,18 @@ export interface ProductVariant {
     sale_price: number | null;
     available_stock: number;
     attributes: Record<string, string>;
+}
+
+export interface ProductReviewItem {
+    id: number;
+    rating: number;
+    title?: string | null;
+    comment: string;
+    admin_reply?: string | null;
+    replied_at?: string | null;
+    is_verified_purchase: boolean;
+    author_name: string;
+    created_at?: string | null;
 }
 
 export interface Product {
@@ -90,6 +105,7 @@ export interface Product {
     images?: ProductImage[];
     variants?: ProductVariant[];
     specifications?: Record<string, string> | null;
+    reviews?: ProductReviewItem[];
 }
 
 export interface CartItem {

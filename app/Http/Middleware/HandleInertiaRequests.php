@@ -2,8 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Brand;
 use App\Models\Cart;
 use App\Models\CartItem;
+use App\Models\Category;
 use App\Services\CartService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -88,6 +90,21 @@ class HandleInertiaRequests extends Middleware
 
                 return $cartId ? (int) CartItem::query()->where('cart_id', $cartId)->sum('quantity') : 0;
             },
+            'nav_categories' => fn () => Category::query()
+                ->active()
+                ->select(['id', 'name', 'slug', 'parent_id'])
+                ->orderBy('sort_order')
+                ->orderBy('name')
+                ->limit(14)
+                ->get()
+                ->toArray(),
+            'nav_brands' => fn () => Brand::query()
+                ->active()
+                ->select(['id', 'name', 'slug'])
+                ->orderBy('name')
+                ->limit(16)
+                ->get()
+                ->toArray(),
         ];
     }
 }

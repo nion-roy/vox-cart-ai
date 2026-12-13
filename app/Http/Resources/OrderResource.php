@@ -33,6 +33,7 @@ class OrderResource extends JsonResource
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn ($item) => [
                 'id' => $item->id,
                 'product_id' => $item->product_id,
+                'product_slug' => $item->relationLoaded('product') ? $item->product?->slug : null,
                 'product_name' => $item->product_name,
                 'sku' => $item->sku,
                 'variant_name' => $item->variant_name,

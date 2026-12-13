@@ -49,7 +49,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 
         return (
             <button
-                className={cn(buttonVariants({ variant, size, className }))}
+                className={cn(
+                    buttonVariants({ variant, size, className }),
+                    loading && '[&_svg:not(.animate-spin)]:hidden'
+                )}
                 ref={ref}
                 disabled={disabled || loading}
                 {...props}
