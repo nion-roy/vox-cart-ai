@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import axios from 'axios';
-import { Eye, Heart, Loader2, ShoppingCart, Zap } from 'lucide-react';
+import { CalendarClock, Eye, Heart, Loader2, ShoppingCart, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FormModal } from '@/components/shared/FormModal';
@@ -42,6 +42,11 @@ export function ProductCard({
     }, [product.id]);
 
     const adding = externalAdding || internalAdding;
+    const isPreorder = Boolean(product.is_preorder);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const isPreorderExpired = Boolean(
+        isPreorder && product.preorder_release_date && product.preorder_release_date < todayIso
+    );
     const inStock = product.available_stock > 0;
     const variants: ProductVariant[] = product.variants ?? [];
     const hasOptions = variants.length > 0;
@@ -256,15 +261,29 @@ export function ProductCard({
                             <Heart className={`h-4 w-4 ${wishlisted ? 'fill-red-500 text-red-500' : ''}`} />
                         </button>
                     </div>
-                    <button
-                        type="button"
-                        disabled={!inStock || adding}
-                        onClick={handleQuickAddToCart}
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-900 text-white shadow-sm transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
-                        aria-label={`Add ${product.name} to cart`}
-                    >
-                        {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}
-                    </button>
+                    {isPreorder ? (
+                        <Button
+                            type="button"
+                            size="sm"
+                            disabled={isPreorderExpired || buyingNow}
+                            loading={buyingNow}
+                            onClick={handleBuyNow}
+                            className="h-8 bg-amber-500 px-3 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
+                        >
+                            <CalendarClock className="h-3.5 w-3.5" />
+                            {buyingNow ? 'Redirecting...' : isPreorderExpired ? 'Pre-Order Ended' : 'Pre-Order'}
+                        </Button>
+                    ) : (
+                        <button
+                            type="button"
+                            disabled={!inStock || adding}
+                            onClick={handleQuickAddToCart}
+                            className="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-900 text-white shadow-sm transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+                            aria-label={`Add ${product.name} to cart`}
+                        >
+                            {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}
+                        </button>
+                    )}
                 </div>
             </div>
         );
@@ -284,12 +303,18 @@ export function ProductCard({
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
 
-                    {(!inStock || discountPercent > 0) && (
+                    {(isPreorder || !inStock || discountPercent > 0) && (
                         <div className="absolute left-2 top-2 flex flex-col gap-1">
-                            {!inStock && (
-                                <span className="rounded-xs bg-zinc-900 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                                    SOLD OUT
+                            {isPreorder ? (
+                                <span className="rounded-xs bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                    PRE-ORDER
                                 </span>
+                            ) : (
+                                !inStock && (
+                                    <span className="rounded-xs bg-zinc-900 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                        SOLD OUT
+                                    </span>
+                                )
                             )}
                             {discountPercent > 0 && (
                                 <Badge variant="destructive" className="w-fit px-1.5 py-0.5 text-[10px]">
@@ -323,15 +348,17 @@ export function ProductCard({
                     </button>
                 </div>
 
-                <button
-                    type="button"
-                    disabled={!inStock || adding}
-                    onClick={handleQuickAddToCart}
-                    className="absolute -bottom-3 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-zinc-900 text-white shadow-md transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45 sm:right-5 sm:h-10 sm:w-10"
-                    aria-label={inStock ? `Add ${product.name} to cart` : `${product.name} out of stock`}
-                >
-                    {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}
-                </button>
+                {!isPreorder && (
+                    <button
+                        type="button"
+                        disabled={!inStock || adding}
+                        onClick={handleQuickAddToCart}
+                        className="absolute -bottom-3 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-zinc-900 text-white shadow-md transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45 sm:right-5 sm:h-10 sm:w-10"
+                        aria-label={inStock ? `Add ${product.name} to cart` : `${product.name} out of stock`}
+                    >
+                        {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}
+                    </button>
+                )}
             </div>
 
             <div className="flex flex-1 flex-col p-2 pt-2.5 sm:p-2.5 sm:pt-3">
@@ -351,7 +378,11 @@ export function ProductCard({
                 </div>
 
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
-                    {hasOptions ? (
+                    {isPreorder ? (
+                        <span className={`font-medium ${isPreorderExpired ? 'text-red-600' : 'text-amber-600'}`}>
+                            {isPreorderExpired ? 'Pre-Order Ended' : 'Available for Pre-Order'}
+                        </span>
+                    ) : hasOptions ? (
                         'Options available'
                     ) : inStock ? (
                         <span className="text-emerald-700">In stock</span>
@@ -360,19 +391,33 @@ export function ProductCard({
                     )}
                 </div>
 
-                <Button
-                    type="button"
-                    size="sm"
-                    disabled={!inStock || adding || buyingNow}
-                    loading={buyingNow}
-                    onClick={handleBuyNow}
-                    className={`mt-2 h-8 w-full text-xs font-semibold ${
-                        inStock && !buyingNow ? 'animate-buy-now-jump' : ''
-                    }`}
-                >
-                    <Zap className="h-3.5 w-3.5" />
-                    {buyingNow ? 'Redirecting...' : inStock ? 'Buy Now' : 'Out of Stock'}
-                </Button>
+                {isPreorder ? (
+                    <Button
+                        type="button"
+                        size="sm"
+                        disabled={isPreorderExpired || buyingNow}
+                        loading={buyingNow}
+                        onClick={handleBuyNow}
+                        className="mt-2 h-8 w-full bg-amber-500 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
+                    >
+                        <CalendarClock className="h-3.5 w-3.5" />
+                        {buyingNow ? 'Redirecting...' : isPreorderExpired ? 'Pre-Order Ended' : 'Pre-Order'}
+                    </Button>
+                ) : (
+                    <Button
+                        type="button"
+                        size="sm"
+                        disabled={!inStock || adding || buyingNow}
+                        loading={buyingNow}
+                        onClick={handleBuyNow}
+                        className={`mt-2 h-8 w-full text-xs font-semibold ${
+                            inStock && !buyingNow ? 'animate-buy-now-jump' : ''
+                        }`}
+                    >
+                        <Zap className="h-3.5 w-3.5" />
+                        {buyingNow ? 'Redirecting...' : inStock ? 'Buy Now' : 'Out of Stock'}
+                    </Button>
+                )}
             </div>
 
             {hasOptions && (
@@ -430,20 +475,22 @@ export function ProductCard({
                             </Button>
                             <Button
                                 type="button"
-                                disabled={!activeBuyNowVariant || activeBuyNowVariant.available_stock <= 0 || buyingNow}
+                                disabled={!activeBuyNowVariant || (isPreorder ? isPreorderExpired : activeBuyNowVariant.available_stock <= 0) || buyingNow}
                                 loading={buyingNow}
                                 className={
-                                    activeBuyNowVariant && activeBuyNowVariant.available_stock > 0 && !buyingNow
-                                        ? 'animate-buy-now-jump'
-                                        : ''
+                                    isPreorder
+                                        ? 'bg-amber-500 text-white hover:bg-amber-600'
+                                        : activeBuyNowVariant && activeBuyNowVariant.available_stock > 0 && !buyingNow
+                                          ? 'animate-buy-now-jump'
+                                          : ''
                                 }
                                 onClick={async () => {
                                     await executeCartAction('buy_now', activeBuyNowVariant?.id ?? null);
                                     setBuyNowModalOpen(false);
                                 }}
                             >
-                                <Zap />
-                                Proceed to Checkout
+                                {isPreorder ? <CalendarClock /> : <Zap />}
+                                {isPreorder ? 'Pre-Order Now' : 'Proceed to Checkout'}
                             </Button>
                         </div>
                     </div>

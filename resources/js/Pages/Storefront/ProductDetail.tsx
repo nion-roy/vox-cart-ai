@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import {
+    CalendarClock,
     ShoppingCart,
     Check,
     ArrowLeft,
@@ -416,7 +417,11 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                     </span>
                                     <button
                                         type="button"
-                                        onClick={() => setQuantity((q) => Math.min(Math.max(1, activeStock), q + 1))}
+                                        onClick={() =>
+                                            setQuantity((q) =>
+                                                Math.min(Math.max(1, product.is_preorder ? 20 : activeStock), q + 1)
+                                            )
+                                        }
                                         aria-label="Increase quantity"
                                         className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-base font-semibold text-foreground transition-colors hover:bg-muted active:scale-95 sm:h-11 sm:w-10"
                                     >
@@ -424,31 +429,59 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                     </button>
                                 </div>
 
+                                {!product.is_preorder && (
+                                    <Button
+                                        type="button"
+                                        size="lg"
+                                        variant="outline"
+                                        className="h-10 flex-1 sm:h-11"
+                                        disabled={activeStock <= 0 || adding || buyingNow}
+                                        loading={adding}
+                                        onClick={handleAddToCart}
+                                    >
+                                        <ShoppingCart className="h-4 w-4" />
+                                        {adding ? 'Adding...' : activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                                    </Button>
+                                )}
+                            </div>
+
+                            {product.is_preorder ? (
+                                (() => {
+                                    const isPreorderExpired = Boolean(
+                                        product.preorder_release_date &&
+                                            product.preorder_release_date < new Date().toISOString().slice(0, 10)
+                                    );
+                                    return (
+                                        <Button
+                                            type="button"
+                                            size="lg"
+                                            className="h-10 w-full bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50 sm:h-11"
+                                            disabled={isPreorderExpired || buyingNow}
+                                            loading={buyingNow}
+                                            onClick={handleBuyNow}
+                                        >
+                                            <CalendarClock className="h-4 w-4" />
+                                            {buyingNow
+                                                ? 'Redirecting...'
+                                                : isPreorderExpired
+                                                  ? 'Pre-Order Ended'
+                                                  : 'Pre-Order'}
+                                        </Button>
+                                    );
+                                })()
+                            ) : (
                                 <Button
                                     type="button"
                                     size="lg"
-                                    variant="outline"
-                                    className="h-10 flex-1 sm:h-11"
+                                    className={`h-10 w-full sm:h-11 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
                                     disabled={activeStock <= 0 || adding || buyingNow}
-                                    loading={adding}
-                                    onClick={handleAddToCart}
+                                    loading={buyingNow}
+                                    onClick={handleBuyNow}
                                 >
-                                    <ShoppingCart className="h-4 w-4" />
-                                    {adding ? 'Adding...' : activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                                    <Zap className="h-4 w-4" />
+                                    {buyingNow ? 'Redirecting...' : 'Buy Now'}
                                 </Button>
-                            </div>
-
-                            <Button
-                                type="button"
-                                size="lg"
-                                className={`h-10 w-full sm:h-11 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
-                                disabled={activeStock <= 0 || adding || buyingNow}
-                                loading={buyingNow}
-                                onClick={handleBuyNow}
-                            >
-                                <Zap className="h-4 w-4" />
-                                {buyingNow ? 'Redirecting...' : 'Buy Now'}
-                            </Button>
+                            )}
 
                             <div className="grid grid-cols-3 gap-2">
                                 <a
@@ -481,9 +514,16 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
 
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
                             <span className="flex items-center gap-1.5">
-                                <Check className="h-4 w-4 text-emerald-600" />
-                                {activeStock > 0 ? `${activeStock} units available` : 'Currently out of stock'} · SKU:{' '}
-                                <span className="font-mono">{selectedVariant?.sku ?? product.sku}</span>
+                                <Check className={`h-4 w-4 ${product.is_preorder ? 'text-amber-500' : 'text-emerald-600'}`} />
+                                {product.is_preorder
+                                    ? product.preorder_release_date &&
+                                      product.preorder_release_date < new Date().toISOString().slice(0, 10)
+                                        ? 'Pre-Order Ended'
+                                        : 'Available for Pre-Order'
+                                    : activeStock > 0
+                                      ? `${activeStock} units available`
+                                      : 'Currently out of stock'}{' '}
+                                · SKU: <span className="font-mono">{selectedVariant?.sku ?? product.sku}</span>
                             </span>
                             <button
                                 type="button"
@@ -761,7 +801,11 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                 </span>
                                 <button
                                     type="button"
-                                    onClick={() => setQuantity((q) => Math.min(Math.max(1, activeStock), q + 1))}
+                                    onClick={() =>
+                                        setQuantity((q) =>
+                                            Math.min(Math.max(1, product.is_preorder ? 20 : activeStock), q + 1)
+                                        )
+                                    }
                                     aria-label="Increase quantity"
                                     className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
                                 >
@@ -769,29 +813,56 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                 </button>
                             </div>
 
-                            <Button
-                                type="button"
-                                size="icon"
-                                variant="outline"
-                                disabled={activeStock <= 0 || adding || buyingNow}
-                                loading={adding}
-                                onClick={handleAddToCart}
-                                aria-label={activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
-                                title={activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
-                            >
-                                <ShoppingCart className="h-4 w-4" />
-                            </Button>
+                            {!product.is_preorder && (
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="outline"
+                                    disabled={activeStock <= 0 || adding || buyingNow}
+                                    loading={adding}
+                                    onClick={handleAddToCart}
+                                    aria-label={activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                                    title={activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                                >
+                                    <ShoppingCart className="h-4 w-4" />
+                                </Button>
+                            )}
 
-                            <Button
-                                type="button"
-                                disabled={activeStock <= 0 || adding || buyingNow}
-                                loading={buyingNow}
-                                onClick={handleBuyNow}
-                                className={`h-10 px-4 sm:px-6 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
-                            >
-                                <Zap className="h-4 w-4" />
-                                {buyingNow ? 'Wait...' : activeStock > 0 ? 'Buy Now' : 'Out'}
-                            </Button>
+                            {product.is_preorder ? (
+                                (() => {
+                                    const isPreorderExpired = Boolean(
+                                        product.preorder_release_date &&
+                                            product.preorder_release_date < new Date().toISOString().slice(0, 10)
+                                    );
+                                    return (
+                                        <Button
+                                            type="button"
+                                            disabled={isPreorderExpired || buyingNow}
+                                            loading={buyingNow}
+                                            onClick={handleBuyNow}
+                                            className="h-10 bg-amber-500 px-4 text-white hover:bg-amber-600 disabled:opacity-50 sm:px-6"
+                                        >
+                                            <CalendarClock className="h-4 w-4" />
+                                            {buyingNow
+                                                ? 'Wait...'
+                                                : isPreorderExpired
+                                                  ? 'Pre-Order Ended'
+                                                  : 'Pre-Order'}
+                                        </Button>
+                                    );
+                                })()
+                            ) : (
+                                <Button
+                                    type="button"
+                                    disabled={activeStock <= 0 || adding || buyingNow}
+                                    loading={buyingNow}
+                                    onClick={handleBuyNow}
+                                    className={`h-10 px-4 sm:px-6 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
+                                >
+                                    <Zap className="h-4 w-4" />
+                                    {buyingNow ? 'Wait...' : activeStock > 0 ? 'Buy Now' : 'Out'}
+                                </Button>
+                            )}
                         </div>
                     </div>
                 </div>

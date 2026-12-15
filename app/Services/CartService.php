@@ -79,10 +79,21 @@ class CartService
                 ->where('product_variant_id', $variant?->id)
                 ->first();
 
+            if ($product->is_preorder && $product->preorder_release_date && $product->preorder_release_date->lt(today())) {
+                throw ValidationException::withMessages([
+                    'product_id' => 'Pre-order period has ended for this product.',
+                ]);
+            }
+
             $newQty = ($existing?->quantity ?? 0) + $quantity;
-            if ($newQty > $available) {
+            if (! $product->is_preorder && $newQty > $available) {
                 throw ValidationException::withMessages([
                     'quantity' => "Only {$available} units available in stock.",
+                ]);
+            }
+            if ($product->is_preorder && $product->preorder_limit && $newQty > (int) $product->preorder_limit) {
+                throw ValidationException::withMessages([
+                    'quantity' => "Pre-order limit is {$product->preorder_limit} units.",
                 ]);
             }
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import {
+    CalendarClock,
     X,
     ShoppingCart,
     Zap,
@@ -263,7 +264,11 @@ export function ProductQuickViewModal() {
                         <div className="flex items-center justify-between gap-3">
                             <ProductPrice price={activePrice} salePrice={activeSalePrice} size="lg" />
                             <span className="flex items-center gap-1 text-xs font-medium">
-                                {activeStock > 0 ? (
+                                {product.is_preorder ? (
+                                    <span className="flex items-center gap-1 text-amber-600">
+                                        <CalendarClock className="h-3.5 w-3.5" /> Pre-Order
+                                    </span>
+                                ) : activeStock > 0 ? (
                                     <span className="flex items-center gap-1 text-emerald-700">
                                         <PackageCheck className="h-3.5 w-3.5" /> In stock ({activeStock})
                                     </span>
@@ -353,7 +358,11 @@ export function ProductQuickViewModal() {
                             </span>
                             <button
                                 type="button"
-                                onClick={() => setQuantity((q) => Math.min(Math.max(1, activeStock), q + 1))}
+                                onClick={() =>
+                                    setQuantity((q) =>
+                                        Math.min(Math.max(1, product.is_preorder ? 20 : activeStock), q + 1)
+                                    )
+                                }
                                 aria-label="Increase quantity"
                                 className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
                             >
@@ -361,28 +370,55 @@ export function ProductQuickViewModal() {
                             </button>
                         </div>
 
-                        <Button
-                            type="button"
-                            variant="outline"
-                            className="h-10 flex-1"
-                            disabled={activeStock <= 0 || adding || buyingNow}
-                            loading={adding}
-                            onClick={handleAddToCart}
-                        >
-                            <ShoppingCart className="h-4 w-4" />
-                            {adding ? 'Adding...' : activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
-                        </Button>
+                        {!product.is_preorder && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="h-10 flex-1"
+                                disabled={activeStock <= 0 || adding || buyingNow}
+                                loading={adding}
+                                onClick={handleAddToCart}
+                            >
+                                <ShoppingCart className="h-4 w-4" />
+                                {adding ? 'Adding...' : activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                            </Button>
+                        )}
 
-                        <Button
-                            type="button"
-                            className={`h-10 flex-1 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
-                            disabled={activeStock <= 0 || adding || buyingNow}
-                            loading={buyingNow}
-                            onClick={handleBuyNow}
-                        >
-                            <Zap className="h-4 w-4" />
-                            {buyingNow ? 'Redirecting...' : 'Buy Now'}
-                        </Button>
+                        {product.is_preorder ? (
+                            (() => {
+                                const isPreorderExpired = Boolean(
+                                    product.preorder_release_date &&
+                                        product.preorder_release_date < new Date().toISOString().slice(0, 10)
+                                );
+                                return (
+                                    <Button
+                                        type="button"
+                                        className="h-10 flex-1 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50"
+                                        disabled={isPreorderExpired || buyingNow}
+                                        loading={buyingNow}
+                                        onClick={handleBuyNow}
+                                    >
+                                        <CalendarClock className="h-4 w-4" />
+                                        {buyingNow
+                                            ? 'Redirecting...'
+                                            : isPreorderExpired
+                                              ? 'Pre-Order Ended'
+                                              : 'Pre-Order'}
+                                    </Button>
+                                );
+                            })()
+                        ) : (
+                            <Button
+                                type="button"
+                                className={`h-10 flex-1 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
+                                disabled={activeStock <= 0 || adding || buyingNow}
+                                loading={buyingNow}
+                                onClick={handleBuyNow}
+                            >
+                                <Zap className="h-4 w-4" />
+                                {buyingNow ? 'Redirecting...' : 'Buy Now'}
+                            </Button>
+                        )}
                     </div>
                 </div>
             </div>

@@ -117,7 +117,7 @@ class AdminProductController extends Controller
         $updated = $this->productService->updateProduct($product, $request->validated(), $request->user());
 
         return redirect()
-            ->route('admin.products.show', $updated->slug)
+            ->route('admin.products')
             ->with('success', 'Product updated successfully.');
     }
 

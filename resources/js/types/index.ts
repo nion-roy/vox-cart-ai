@@ -96,6 +96,9 @@ export interface Product {
     sale_price: number | null;
     effective_price: number;
     is_featured: boolean;
+    is_preorder?: boolean;
+    preorder_price?: number | null;
+    preorder_release_date?: string | null;
     rating_avg: number;
     reviews_count: number;
     views_count?: number;
