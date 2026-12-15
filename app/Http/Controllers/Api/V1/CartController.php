@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Cart\AddCartItemRequest;
 use App\Http\Requests\Cart\ApplyCouponRequest;
 use App\Http\Requests\Cart\UpdateCartItemRequest;
+use App\Http\Requests\Cart\UpdateShippingMethodRequest;
 use App\Http\Resources\CartResource;
 use App\Models\CartItem;
 use App\Services\CartService;
@@ -93,6 +94,22 @@ class CartController extends Controller
         );
 
         $updated = $this->cartService->removeCoupon($cart, $request->user());
+
+        return new CartResource($updated);
+    }
+
+    public function updateShipping(UpdateShippingMethodRequest $request): CartResource
+    {
+        $cart = $this->cartService->resolveCart(
+            $request->user(),
+            $this->cartService->resolveGuestToken($request),
+        );
+
+        $updated = $this->cartService->updateShippingMethod(
+            $cart,
+            (int) $request->validated('shipping_method_id'),
+            $request->user(),
+        );
 
         return new CartResource($updated);
     }

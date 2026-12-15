@@ -38,6 +38,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Textarea } from '@/components/ui/textarea';
+import { OrderInvoiceModal } from '@/components/admin/OrderInvoiceModal';
 import bdLocations from '@/data/bdLocations.json';
 import { formatPrice } from '@/lib/utils';
 
@@ -237,6 +238,7 @@ export default function OrderEdit({
     const [fraudRefreshing, setFraudRefreshing] = useState(false);
     const [syncingCourier, setSyncingCourier] = useState(false);
     const [copiedInvoice, setCopiedInvoice] = useState(false);
+    const [invoiceOrderId, setInvoiceOrderId] = useState<number | null>(null);
     const [showAddSearch, setShowAddSearch] = useState(false);
     const [editingSummary, setEditingSummary] = useState(false);
 
@@ -464,16 +466,7 @@ export default function OrderEdit({
         <AdminLayout
             title={`Order #${order.order_number}`}
             subtitle={`Customer: ${order.customer_name} (${order.customer_phone})`}
-        >
-            {/* Top Action Bar */}
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <Link href="/admin/orders">
-                    <Button type="button" variant="outline">
-                        <ArrowLeft />
-                        Back to Orders
-                    </Button>
-                </Link>
-
+            headerActions={
                 <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={statusTone[order.status] ?? 'default'} className="capitalize">
                         {order.status.replace(/_/g, ' ')}
@@ -481,16 +474,20 @@ export default function OrderEdit({
                     {order.follow_up_at && (
                         <Badge variant="warning">Hold until {order.follow_up_at}</Badge>
                     )}
-                    <Link href={`/admin/orders/${order.id}/invoice`}>
+                    <Button type="button" variant="outline" onClick={() => setInvoiceOrderId(order.id)}>
+                        <Printer />
+                        Print Invoice
+                    </Button>
+                    <Link href="/admin/orders">
                         <Button type="button" variant="outline">
-                            <Printer />
-                            Print Invoice
+                            <ArrowLeft />
+                            Back to Orders
                         </Button>
                     </Link>
                 </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            }
+        >
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-3 xl:items-start">
                 {/* Left 2/3: Order Financial Summary & Line Items + Status + Same-Phone Order History */}
                 <div className="space-y-5 xl:col-span-2">
                     {errorMsg && (
@@ -1074,17 +1071,20 @@ export default function OrderEdit({
                                             </td>
                                             <td className="px-4 py-2.5 text-center">
                                                 <div className="flex items-center justify-center gap-1.5">
-                                                    <Link href={`/admin/orders/${co.id}/invoice`}>
-                                                        <Button variant="outline" size="sm">
-                                                            <FileText />
-                                                            Invoice
-                                                        </Button>
-                                                    </Link>
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="icon"
+                                                        onClick={() => setInvoiceOrderId(co.id)}
+                                                        title="Print Invoice"
+                                                        aria-label="Print Invoice"
+                                                    >
+                                                        <FileText />
+                                                    </Button>
                                                     {co.id !== order.id && (
                                                         <Link href={`/admin/orders/${co.order_number}/details`}>
-                                                            <Button variant="secondary" size="sm">
+                                                            <Button variant="secondary" size="icon" title="Order Details" aria-label="Order Details">
                                                                 <Pencil />
-                                                                Details
                                                             </Button>
                                                         </Link>
                                                     )}
@@ -1099,7 +1099,7 @@ export default function OrderEdit({
                 </div>
 
                 {/* Right 1/3: Customer Info & Shipping Address ABOVE All Couriers Overview */}
-                <div className="space-y-5">
+                <div className="space-y-5 xl:sticky xl:top-20 xl:self-start">
                     {/* Customer Information (Top Right) */}
                     <Card className="p-5">
                         <div className="mb-3.5 flex items-center gap-2 border-b border-slate-100 pb-2.5">
@@ -1312,6 +1312,12 @@ export default function OrderEdit({
                     )}
                 </div>
             </div>
+
+            <OrderInvoiceModal
+                orderId={invoiceOrderId}
+                initialOrder={invoiceOrderId === order.id ? (order as never) : null}
+                onClose={() => setInvoiceOrderId(null)}
+            />
         </AdminLayout>
     );
 }

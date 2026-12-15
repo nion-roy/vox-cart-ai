@@ -12,12 +12,14 @@ use App\Models\Product;
 use App\Models\ProductReview;
 use App\Models\Setting;
 use App\Models\ShippingMethod;
+use App\Models\ShippingZone;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\CheckoutLeadService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -82,15 +84,35 @@ class AdminOperationsController extends Controller
         return back()->with('success', "Customer status updated to {$customer->status}.");
     }
 
-    public function coupons(): Response
+    public function coupons(Request $request): Response
     {
+        $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page')
+            : 10;
+        $search = trim((string) $request->input('search', ''));
+        $status = trim((string) $request->input('status', ''));
+
         $coupons = Coupon::query()
-            ->select(['id', 'code', 'name', 'type', 'value', 'min_order_amount', 'used_count', 'usage_limit', 'expires_at', 'is_active'])
+            ->select(['id', 'code', 'name', 'type', 'value', 'min_order_amount', 'used_count', 'usage_limit', 'starts_at', 'expires_at', 'is_active'])
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($q) use ($search): void {
+                    $q->where('code', 'like', "%{$search}%")
+                        ->orWhere('name', 'like', "%{$search}%");
+                });
+            })
+            ->when($status === 'active', fn ($q) => $q->where('is_active', true))
+            ->when($status === 'inactive', fn ($q) => $q->where('is_active', false))
             ->latest('id')
-            ->paginate(20);
+            ->paginate($perPage)
+            ->withQueryString();
 
         return Inertia::render('Admin/Coupons', [
             'coupons' => $coupons,
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+                'per_page' => $perPage,
+            ],
         ]);
     }
 
@@ -103,65 +125,192 @@ class AdminOperationsController extends Controller
             'value' => ['required', 'numeric', 'min:1'],
             'min_order_amount' => ['nullable', 'numeric', 'min:0'],
             'usage_limit' => ['nullable', 'integer', 'min:1'],
+            'starts_at' => ['nullable', 'date'],
+            'expires_at' => ['nullable', 'date', 'after_or_equal:starts_at'],
+            'is_active' => ['boolean'],
         ]);
 
         Coupon::query()->create([
             'code' => strtoupper(trim($validated['code'])),
-            'name' => $validated['name'],
+            'name' => trim($validated['name']),
             'type' => $validated['type'],
             'value' => $validated['value'],
             'min_order_amount' => $validated['min_order_amount'] ?? 0,
             'usage_limit' => $validated['usage_limit'] ?? null,
-            'is_active' => true,
+            'starts_at' => $validated['starts_at'] ?? null,
+            'expires_at' => $validated['expires_at'] ?? null,
+            'is_active' => (bool) ($validated['is_active'] ?? true),
         ]);
 
         return back()->with('success', 'Coupon created.');
     }
 
-    public function payments(): Response
+    public function updateCoupon(Request $request, Coupon $coupon): RedirectResponse
     {
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'max:50', 'unique:coupons,code,'.$coupon->id],
+            'name' => ['required', 'string', 'max:120'],
+            'type' => ['required', 'in:fixed,percentage'],
+            'value' => ['required', 'numeric', 'min:1'],
+            'min_order_amount' => ['nullable', 'numeric', 'min:0'],
+            'usage_limit' => ['nullable', 'integer', 'min:1'],
+            'starts_at' => ['nullable', 'date'],
+            'expires_at' => ['nullable', 'date', 'after_or_equal:starts_at'],
+            'is_active' => ['boolean'],
+        ]);
+
+        $coupon->update([
+            'code' => strtoupper(trim($validated['code'])),
+            'name' => trim($validated['name']),
+            'type' => $validated['type'],
+            'value' => $validated['value'],
+            'min_order_amount' => $validated['min_order_amount'] ?? 0,
+            'usage_limit' => $validated['usage_limit'] ?? null,
+            'starts_at' => $validated['starts_at'] ?? null,
+            'expires_at' => $validated['expires_at'] ?? null,
+            'is_active' => (bool) ($validated['is_active'] ?? false),
+        ]);
+
+        return back()->with('success', 'Coupon updated.');
+    }
+
+    public function destroyCoupon(Coupon $coupon): RedirectResponse
+    {
+        $coupon->delete();
+
+        return back()->with('success', 'Coupon deleted.');
+    }
+
+    public function payments(Request $request): Response
+    {
+        $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page')
+            : 10;
+        $search = trim((string) $request->input('search', ''));
+        $gateway = trim((string) $request->input('gateway', ''));
+        $status = trim((string) $request->input('status', ''));
+
         $payments = Payment::query()
             ->select(['id', 'order_id', 'gateway', 'reference', 'transaction_id', 'amount', 'currency', 'status', 'paid_at', 'created_at'])
             ->with('order:id,order_number,customer_name')
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($q) use ($search): void {
+                    $q->where('reference', 'like', "%{$search}%")
+                        ->orWhere('transaction_id', 'like', "%{$search}%")
+                        ->orWhereHas('order', fn ($oq) => $oq->where('order_number', 'like', "%{$search}%")->orWhere('customer_name', 'like', "%{$search}%"));
+                });
+            })
+            ->when($gateway !== '', fn ($q) => $q->where('gateway', $gateway))
+            ->when($status !== '', fn ($q) => $q->where('status', $status))
             ->latest('id')
-            ->paginate(20);
+            ->paginate($perPage)
+            ->withQueryString();
 
         return Inertia::render('Admin/Payments', [
             'payments' => $payments,
+            'filters' => [
+                'search' => $search,
+                'gateway' => $gateway,
+                'status' => $status,
+                'per_page' => $perPage,
+            ],
         ]);
     }
 
-    public function shipping(): Response
+    public function shipping(Request $request): Response
     {
+        $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page')
+            : 10;
+        $search = trim((string) $request->input('search', ''));
+        $status = trim((string) $request->input('status', ''));
+
         $methods = ShippingMethod::query()
             ->select(['id', 'shipping_zone_id', 'name', 'code', 'charge', 'estimated_days', 'is_active'])
             ->with('zone:id,name')
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($q) use ($search): void {
+                    $q->where('name', 'like', "%{$search}%")
+                        ->orWhere('code', 'like', "%{$search}%");
+                });
+            })
+            ->when($status === 'active', fn ($q) => $q->where('is_active', true))
+            ->when($status === 'inactive', fn ($q) => $q->where('is_active', false))
             ->orderBy('id')
-            ->get();
+            ->paginate($perPage)
+            ->withQueryString();
 
         return Inertia::render('Admin/Shipping', [
             'methods' => $methods,
+            'zones' => ShippingZone::query()->select(['id', 'name'])->orderBy('name')->get(),
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+                'per_page' => $perPage,
+            ],
         ]);
     }
 
     public function storeShippingMethod(Request $request): RedirectResponse
     {
         $validated = $request->validate([
+            'shipping_zone_id' => ['nullable', 'integer', 'exists:shipping_zones,id'],
             'name' => ['required', 'string', 'max:120'],
             'code' => ['required', 'string', 'max:50', 'unique:shipping_methods,code'],
             'charge' => ['required', 'numeric', 'min:0'],
             'estimated_days' => ['nullable', 'string', 'max:60'],
+            'is_active' => ['boolean'],
         ]);
 
         ShippingMethod::query()->create([
-            'name' => $validated['name'],
-            'code' => $validated['code'],
+            'shipping_zone_id' => $validated['shipping_zone_id'] ?? null,
+            'name' => trim($validated['name']),
+            'code' => trim($validated['code']),
             'charge' => $validated['charge'],
             'estimated_days' => $validated['estimated_days'] ?? null,
-            'is_active' => true,
+            'is_active' => (bool) ($validated['is_active'] ?? true),
         ]);
 
+        Cache::forget('catalog.shipping_methods');
+        Cache::forget('ai.store_catalog_context');
+
         return back()->with('success', 'Shipping method added.');
+    }
+
+    public function updateShippingMethod(Request $request, ShippingMethod $shippingMethod): RedirectResponse
+    {
+        $validated = $request->validate([
+            'shipping_zone_id' => ['nullable', 'integer', 'exists:shipping_zones,id'],
+            'name' => ['required', 'string', 'max:120'],
+            'code' => ['required', 'string', 'max:50', 'unique:shipping_methods,code,'.$shippingMethod->id],
+            'charge' => ['required', 'numeric', 'min:0'],
+            'estimated_days' => ['nullable', 'string', 'max:60'],
+            'is_active' => ['boolean'],
+        ]);
+
+        $shippingMethod->update([
+            'shipping_zone_id' => $validated['shipping_zone_id'] ?? null,
+            'name' => trim($validated['name']),
+            'code' => trim($validated['code']),
+            'charge' => $validated['charge'],
+            'estimated_days' => $validated['estimated_days'] ?? null,
+            'is_active' => (bool) ($validated['is_active'] ?? false),
+        ]);
+
+        Cache::forget('catalog.shipping_methods');
+        Cache::forget('ai.store_catalog_context');
+
+        return back()->with('success', 'Shipping method updated.');
+    }
+
+    public function destroyShippingMethod(ShippingMethod $shippingMethod): RedirectResponse
+    {
+        $shippingMethod->delete();
+
+        Cache::forget('catalog.shipping_methods');
+        Cache::forget('ai.store_catalog_context');
+
+        return back()->with('success', 'Shipping method deleted.');
     }
 
     public function reviews(Request $request): Response

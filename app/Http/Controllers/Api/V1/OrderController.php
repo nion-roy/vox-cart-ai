@@ -26,13 +26,21 @@ class OrderController extends Controller
     {
         Gate::authorize('view', $order);
 
-        return new OrderResource($order->load(['items', 'addresses', 'statusHistories', 'shipment']));
+        return new OrderResource($order->load([
+            'items:id,order_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+            'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+            'statusHistories:id,order_id,from_status,to_status,note,created_at',
+            'shipment',
+        ]));
     }
 
     public function tracking(Order $order): JsonResponse
     {
         Gate::authorize('view', $order);
-        $order->load(['statusHistories', 'shipment']);
+        $order->load([
+            'statusHistories:id,order_id,from_status,to_status,note,created_at',
+            'shipment',
+        ]);
 
         return response()->json([
             'order_number' => $order->order_number,

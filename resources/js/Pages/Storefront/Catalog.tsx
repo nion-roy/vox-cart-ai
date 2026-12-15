@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
+import axios from 'axios';
 import {
     Search,
     FolderTree,
@@ -13,11 +14,12 @@ import {
     ChevronUp,
 } from 'lucide-react';
 import { AppLayout } from '@/Layouts/AppLayout';
-import { ProductGrid } from '@/components/storefront/ProductGrid';
+import { ProductGrid, ProductGridSkeleton } from '@/components/storefront/ProductGrid';
 import { Breadcrumb } from '@/components/shared/Breadcrumb';
 import { Input } from '@/components/ui/input';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Button } from '@/components/ui/button';
+import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
 import type { BrandSummary, CategorySummary, PaginatedData, Product } from '@/types';
 
 interface CatalogProps {
@@ -41,13 +43,21 @@ export default function Catalog({ products, categories = [], brands = [], filter
     const [q, setQ] = useState(safeFilters.q ?? '');
     const [category, setCategory] = useState(safeFilters.category ?? '');
     const [brand, setBrand] = useState(safeFilters.brand ?? '');
-    const [sort, setSort] = useState(safeFilters.sort ?? 'newest');
+    const [sort, setSort] = useState(safeFilters.sort ?? 'relevance');
     const [minPrice, setMinPrice] = useState(safeFilters.min_price ?? '');
     const [maxPrice, setMaxPrice] = useState(safeFilters.max_price ?? '');
     const [inStock, setInStock] = useState(safeFilters.in_stock === '1' || safeFilters.in_stock === 'true');
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
     const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
+    const [isFiltering, setIsFiltering] = useState(false);
+    const [items, setItems] = useState<Product[]>(products.data);
+    const [totalItems, setTotalItems] = useState<number>(products.meta?.total ?? products.data.length);
+
+    useEffect(() => {
+        setItems(products.data);
+        setTotalItems(products.meta?.total ?? products.data.length);
+    }, [products]);
 
     const [availabilityOpen, setAvailabilityOpen] = useState(true);
     const [categoriesOpen, setCategoriesOpen] = useState(true);
@@ -63,6 +73,7 @@ export default function Catalog({ products, categories = [], brands = [], filter
         window.addEventListener('voxcart:open-filters', onOpenFilters);
         return () => window.removeEventListener('voxcart:open-filters', onOpenFilters);
     }, []);
+    useLockBodyScroll(mobileFiltersOpen);
 
     const activeCategory = useMemo(
         () => categories.find((c) => c.slug === (safeFilters.category ?? category)),
@@ -87,8 +98,7 @@ export default function Catalog({ products, categories = [], brands = [], filter
         safeFilters.in_stock,
     ]);
 
-    const totalItems = products.meta?.total ?? products.data.length;
-    const hasMore = products.data.length < totalItems;
+    const hasMore = items.length < totalItems;
     const headingLabel = activeCategory ? activeCategory.name.toUpperCase() : 'SHOP';
 
     const applyFilters = (
@@ -113,22 +123,52 @@ export default function Catalog({ products, categories = [], brands = [], filter
             {
                 preserveState: true,
                 preserveScroll: options.preserveScroll ?? false,
-                onFinish: options.onFinish,
+                onStart: () => setIsFiltering(true),
+                onFinish: () => {
+                    setIsFiltering(false);
+                    options.onFinish?.();
+                },
             }
         );
     };
 
-    const handleLoadMore = () => {
+    const handleLoadMore = async () => {
         if (loadingMore || !hasMore) return;
         setLoadingMore(true);
-        const nextPerPage = products.data.length + 5;
-        applyFilters(
-            { per_page: nextPerPage, page: 1 },
-            {
-                preserveScroll: true,
-                onFinish: () => setLoadingMore(false),
+
+        try {
+            const res = await axios.get<{ data: Product[]; meta?: { total?: number } }>('/products', {
+                headers: {
+                    Accept: 'application/json',
+                },
+                params: {
+                    q: q || undefined,
+                    category: category || undefined,
+                    brand: brand || undefined,
+                    sort: sort || undefined,
+                    min_price: minPrice || undefined,
+                    max_price: maxPrice || undefined,
+                    in_stock: inStock ? 1 : undefined,
+                    featured: safeFilters.featured || undefined,
+                    offset: items.length,
+                    load_more: 1,
+                },
+            });
+
+            const fetched = Array.isArray(res.data?.data) ? res.data.data : [];
+            setItems((prev) => {
+                const existingIds = new Set(prev.map((p) => p.id));
+                const newItems = fetched.filter((p) => !existingIds.has(p.id));
+                return newItems.length > 0 ? [...prev, ...newItems] : prev;
+            });
+            if (typeof res.data?.meta?.total === 'number') {
+                setTotalItems(res.data.meta.total);
+            } else if (fetched.length === 0) {
+                setTotalItems((prevTotal) => Math.min(prevTotal, items.length));
             }
-        );
+        } finally {
+            setLoadingMore(false);
+        }
     };
 
     const clearFilters = () => {
@@ -517,23 +557,37 @@ export default function Catalog({ products, categories = [], brands = [], filter
                             </div>
                         </div>
 
-                        <ProductGrid products={products.data} viewMode={viewMode} />
+                        {isFiltering ? (
+                            <ProductGridSkeleton
+                                count={Math.max(5, Math.min(items.length || 10, 10))}
+                                viewMode={viewMode}
+                            />
+                        ) : (
+                            <>
+                                <ProductGrid products={items} viewMode={viewMode} />
+                                {loadingMore && (
+                                    <div className="mt-2.5">
+                                        <ProductGridSkeleton
+                                            count={Math.min(5, Math.max(1, totalItems - items.length))}
+                                            viewMode={viewMode}
+                                        />
+                                    </div>
+                                )}
+                            </>
+                        )}
 
-                        {hasMore && (
-                            <div className="mt-8 flex flex-col items-center gap-2">
-                                <p className="text-xs text-muted-foreground">
-                                    Showing {products.data.length} of {totalItems} products
-                                </p>
+                        {hasMore && !isFiltering && (
+                            <div className="mt-8 flex justify-center" style={{ overflowAnchor: 'none' }}>
                                 <Button
                                     type="button"
-                                    variant="outline"
                                     size="lg"
                                     loading={loadingMore}
-                                    disabled={loadingMore}
+                                    aria-busy={loadingMore}
                                     onClick={handleLoadMore}
-                                    className="min-w-[180px] border-zinc-900 text-zinc-900 hover:bg-zinc-900 hover:text-white"
+                                    className="rounded-full px-8 shadow-sm"
                                 >
-                                    {loadingMore ? 'Loading...' : 'Load More'}
+                                    <ChevronDown />
+                                    {loadingMore ? 'Loading more...' : 'Load More Products'}
                                 </Button>
                             </div>
                         )}

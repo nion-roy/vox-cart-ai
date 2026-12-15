@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { Breadcrumb } from '@/components/shared/Breadcrumb';
 import { useToast } from '@/components/shared/ToastProvider';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, formatVariantLabel } from '@/lib/utils';
 import type { Cart as CartType } from '@/types';
 
 interface CartProps {
@@ -162,8 +162,10 @@ export default function Cart({ cart: initialCart }: CartProps) {
                                             >
                                                 {item.name}
                                             </Link>
-                                            {item.variant_name && (
-                                                <p className="text-xs text-muted-foreground">{item.variant_name}</p>
+                                            {formatVariantLabel(item.variant_name, item.variant_attributes) && (
+                                                <p className="text-xs text-muted-foreground">
+                                                    {formatVariantLabel(item.variant_name, item.variant_attributes)}
+                                                </p>
                                             )}
                                             <p className="font-mono text-xs text-muted-foreground sm:text-sm">
                                                 Unit: <span className="font-semibold text-foreground">{formatPrice(item.unit_price)}</span>
@@ -249,7 +251,7 @@ export default function Cart({ cart: initialCart }: CartProps) {
                                         <Button
                                             type="submit"
                                             variant="outline"
-                                            disabled={couponBusy}
+                                            disabled={!couponCode.trim() || couponBusy}
                                             className="h-10 shrink-0"
                                         >
                                             Apply

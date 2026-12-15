@@ -18,6 +18,7 @@ class Category extends Model
         'sort_order',
         'is_active',
         'is_featured',
+        'show_in_navbar',
     ];
 
     protected function casts(): array
@@ -25,6 +26,7 @@ class Category extends Model
         return [
             'is_active' => 'boolean',
             'is_featured' => 'boolean',
+            'show_in_navbar' => 'boolean',
         ];
     }
 
@@ -51,5 +53,10 @@ class Category extends Model
     public function scopeFeatured(Builder $query): Builder
     {
         return $query->where('is_featured', true);
+    }
+
+    public function scopeNavbar(Builder $query): Builder
+    {
+        return $query->where('show_in_navbar', true);
     }
 }

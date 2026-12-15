@@ -6,6 +6,7 @@ import {
     ShoppingCart,
     Zap,
     ArrowRight,
+    Eye,
     PackageCheck,
     MessageCircle,
     MessageSquare,
@@ -14,7 +15,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { ProductPrice } from '@/components/storefront/ProductPrice';
 import { ProductRating } from '@/components/storefront/ProductRating';
+import { VariantSelector } from '@/components/storefront/VariantSelector';
 import { useToast } from '@/components/shared/ToastProvider';
+import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
 import type { PageProps, Product, ProductVariant } from '@/types';
 
 export function ProductQuickViewModal() {
@@ -24,9 +27,11 @@ export function ProductQuickViewModal() {
     const [visible, setVisible] = useState(false);
     const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
     const [activeImage, setActiveImage] = useState<string | null>(null);
+    const [galleryPaused, setGalleryPaused] = useState(false);
     const [quantity, setQuantity] = useState(1);
     const [adding, setAdding] = useState(false);
     const [buyingNow, setBuyingNow] = useState(false);
+    useLockBodyScroll(Boolean(product));
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
@@ -35,9 +40,24 @@ export function ProductQuickViewModal() {
             const next = custom.detail?.product ?? null;
             if (!next) return;
             setProduct(next);
-            setSelectedVariant(next.variants && next.variants.length > 0 ? next.variants[0] : null);
+            setSelectedVariant(
+                next.variants && next.variants.length > 0
+                    ? (next.variants.find((v) => v.available_stock > 0) ?? next.variants[0])
+                    : null
+            );
             setActiveImage(next.primary_image ?? next.images?.[0]?.url ?? null);
             setQuantity(1);
+            axios
+                .post(`/products/${next.slug}/view`)
+                .then((res) => {
+                    const updatedViews = res.data?.views_count;
+                    if (typeof updatedViews === 'number') {
+                        setProduct((prev) =>
+                            prev && prev.id === next.id ? { ...prev, views_count: updatedViews } : prev
+                        );
+                    }
+                })
+                .catch(() => {});
             window.requestAnimationFrame(() => {
                 window.requestAnimationFrame(() => setVisible(true));
             });
@@ -60,16 +80,33 @@ export function ProductQuickViewModal() {
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [product]);
 
+    const galleryImages =
+        product?.images && product.images.length > 0
+            ? product.images.filter((img) => img.media_type !== 'video')
+            : product?.primary_image
+              ? [{ id: 0, url: product.primary_image, alt_text: product.name, is_primary: true }]
+              : [];
+
+    useEffect(() => {
+        if (!visible || !product || galleryImages.length <= 1 || galleryPaused) return;
+
+        const timer = window.setInterval(() => {
+            setActiveImage((prev) => {
+                const urls = galleryImages.map((img) => img.url);
+                if (urls.length <= 1) return prev;
+                const currentIdx = prev ? urls.indexOf(prev) : 0;
+                const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % urls.length;
+                return urls[nextIdx];
+            });
+        }, 3500);
+
+        return () => window.clearInterval(timer);
+    }, [visible, product, galleryImages.length, galleryPaused]);
+
     if (!product) return null;
     const activePrice = selectedVariant ? selectedVariant.price : product.price;
     const activeSalePrice = selectedVariant ? selectedVariant.sale_price : product.sale_price;
     const activeStock = selectedVariant ? selectedVariant.available_stock : product.available_stock;
-    const galleryImages =
-        product.images && product.images.length > 0
-            ? product.images.filter((img) => img.media_type !== 'video')
-            : product.primary_image
-              ? [{ id: 0, url: product.primary_image, alt_text: product.name, is_primary: true }]
-              : [];
 
     const supportPhone = app?.supportPhone || '+8801700000000';
     const supportWhatsapp = (app?.supportWhatsapp || '8801700000000').replace(/\D+/g, '');
@@ -134,7 +171,7 @@ export function ProductQuickViewModal() {
 
     return (
         <div
-            className={`fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-2xs transition-opacity duration-300 ease-out sm:p-6 print:hidden ${
+            className={`fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-3 backdrop-blur-2xs transition-opacity duration-300 ease-out sm:p-6 print:hidden ${
                 visible ? 'opacity-100' : 'pointer-events-none opacity-0'
             }`}
             onClick={close}
@@ -143,7 +180,7 @@ export function ProductQuickViewModal() {
             aria-label={`Quick view ${product.name}`}
         >
             <div
-                className={`relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card text-foreground shadow-2xl transition-all duration-300 ease-out ${
+                className={`relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl transition-all duration-300 ease-out ${
                     visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-4 scale-95 opacity-0'
                 }`}
                 onClick={(e) => e.stopPropagation()}
@@ -157,15 +194,14 @@ export function ProductQuickViewModal() {
                     <X className="h-4 w-4" />
                 </button>
 
-                <div className="grid gap-5 p-4 sm:grid-cols-12 sm:p-6">
-                    <div className="flex flex-col gap-2.5 sm:col-span-5">
-                        <div
-                            className={`overflow-hidden rounded-xl border border-border bg-slate-100 ${
-                                galleryImages.length > 1
-                                    ? 'aspect-square'
-                                    : 'aspect-square sm:aspect-auto sm:h-full sm:min-h-[260px]'
-                            }`}
-                        >
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                    <div className="grid gap-5 sm:grid-cols-12">
+                    <div
+                        className="flex flex-col gap-2.5 sm:col-span-5"
+                        onMouseEnter={() => setGalleryPaused(true)}
+                        onMouseLeave={() => setGalleryPaused(false)}
+                    >
+                        <div className="h-64 w-full overflow-hidden rounded-xl border border-border bg-slate-100 sm:h-[300px]">
                             <img
                                 src={activeImage || '/images/product-placeholder.svg'}
                                 alt={product.name}
@@ -205,6 +241,11 @@ export function ProductQuickViewModal() {
                             {product.category?.name && product.brand?.name && <span>·</span>}
                             {product.brand?.name && <span>{product.brand.name}</span>}
                             <ProductRating rating={product.rating_avg} reviewsCount={product.reviews_count} />
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1">
+                                <Eye className="h-3.5 w-3.5" />
+                                {(product.views_count ?? 0).toLocaleString()} views
+                            </span>
                         </div>
 
                         <Link
@@ -239,75 +280,17 @@ export function ProductQuickViewModal() {
                         )}
 
                         {product.variants && product.variants.length > 0 && (
-                            <div className="space-y-1.5">
-                                <span className="text-xs font-medium text-foreground">Options:</span>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {product.variants.map((variant) => (
-                                        <button
-                                            key={variant.id}
-                                            type="button"
-                                            onClick={() => setSelectedVariant(variant)}
-                                            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                                                selectedVariant?.id === variant.id
-                                                    ? 'border-primary bg-primary/5 text-primary'
-                                                    : 'border-border bg-card text-foreground hover:bg-muted'
-                                            }`}
-                                        >
-                                            {variant.name}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
+                            <VariantSelector
+                                variants={product.variants}
+                                selectedVariant={selectedVariant}
+                                onSelectVariant={(variant) => {
+                                    setSelectedVariant(variant);
+                                    setQuantity(1);
+                                }}
+                            />
                         )}
 
                         <div className="mt-auto space-y-2.5 pt-2">
-                            <div className="flex items-center gap-2">
-                                <div className="flex shrink-0 items-center gap-1">
-                                    <button
-                                        type="button"
-                                        onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                                        aria-label="Decrease quantity"
-                                        className="flex h-10 w-9 items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
-                                    >
-                                        -
-                                    </button>
-                                    <span className="flex h-10 min-w-10 items-center justify-center rounded-lg border border-border bg-slate-50 px-2 font-mono text-sm font-bold">
-                                        {quantity}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        onClick={() => setQuantity((q) => Math.min(Math.max(1, activeStock), q + 1))}
-                                        aria-label="Increase quantity"
-                                        className="flex h-10 w-9 items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
-                                    >
-                                        +
-                                    </button>
-                                </div>
-
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    className="h-10 flex-1"
-                                    disabled={activeStock <= 0 || adding || buyingNow}
-                                    loading={adding}
-                                    onClick={handleAddToCart}
-                                >
-                                    <ShoppingCart className="h-4 w-4" />
-                                    {adding ? 'Adding...' : activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
-                                </Button>
-                            </div>
-
-                            <Button
-                                type="button"
-                                className={`h-10 w-full ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
-                                disabled={activeStock <= 0 || adding || buyingNow}
-                                loading={buyingNow}
-                                onClick={handleBuyNow}
-                            >
-                                <Zap className="h-4 w-4" />
-                                {buyingNow ? 'Redirecting...' : 'Buy Now'}
-                            </Button>
-
                             <div className="grid grid-cols-3 gap-2">
                                 <a
                                     href={`https://m.me/${supportMessenger}`}
@@ -349,6 +332,57 @@ export function ProductQuickViewModal() {
                                 <ArrowRight className="h-3.5 w-3.5" />
                             </Link>
                         </div>
+                    </div>
+                    </div>
+                </div>
+
+                {/* Always-Visible Sticky Action Footer (No Scrolling Required) */}
+                <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-6">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                                aria-label="Decrease quantity"
+                                className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
+                            >
+                                -
+                            </button>
+                            <span className="flex h-10 min-w-10 items-center justify-center rounded-lg border border-border bg-slate-50 px-2 font-mono text-sm font-bold">
+                                {quantity}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setQuantity((q) => Math.min(Math.max(1, activeStock), q + 1))}
+                                aria-label="Increase quantity"
+                                className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
+                            >
+                                +
+                            </button>
+                        </div>
+
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="h-10 flex-1"
+                            disabled={activeStock <= 0 || adding || buyingNow}
+                            loading={adding}
+                            onClick={handleAddToCart}
+                        >
+                            <ShoppingCart className="h-4 w-4" />
+                            {adding ? 'Adding...' : activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                        </Button>
+
+                        <Button
+                            type="button"
+                            className={`h-10 flex-1 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
+                            disabled={activeStock <= 0 || adding || buyingNow}
+                            loading={buyingNow}
+                            onClick={handleBuyNow}
+                        >
+                            <Zap className="h-4 w-4" />
+                            {buyingNow ? 'Redirecting...' : 'Buy Now'}
+                        </Button>
                     </div>
                 </div>
             </div>

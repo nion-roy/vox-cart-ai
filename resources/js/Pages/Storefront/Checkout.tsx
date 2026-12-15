@@ -9,7 +9,6 @@ import {
     ShoppingBag,
     CheckCircle2,
     Tag,
-    ArrowLeft,
     User,
     Phone,
     Mail,
@@ -31,7 +30,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Breadcrumb } from '@/components/shared/Breadcrumb';
 import { useToast } from '@/components/shared/ToastProvider';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, formatVariantLabel } from '@/lib/utils';
 import bdLocations from '@/data/bdLocations.json';
 import type { Cart, PageProps, UserAddress } from '@/types';
 
@@ -243,9 +242,16 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         }
     };
 
-    const selectedShipping = shippingMethods.find((m) => m.id === shippingMethodId);
-    const shippingCharge = selectedShipping ? Number(selectedShipping.charge) : 60;
-    const finalTotal = Math.max(0, cart.subtotal - cart.discount_amount + shippingCharge + cart.tax_amount);
+    const handleShippingChange = async (nextId: number) => {
+        setShippingMethodId(nextId);
+        try {
+            const res = await axios.patch('/cart-api/shipping', { shipping_method_id: nextId });
+            setCart(res.data.data ?? res.data);
+        } catch (err: unknown) {
+            const msg = axios.isAxiosError(err) ? err.response?.data?.message ?? 'Could not update shipping.' : 'Could not update shipping.';
+            toast('Shipping error', msg, 'error');
+        }
+    };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -303,7 +309,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
 
     return (
         <AppLayout title="Checkout" cartCount={cart.items_count}>
-            <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+            <div className="mx-auto w-full max-w-7xl overflow-x-hidden px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
                 <Breadcrumb
                     className="mb-3"
                     items={[
@@ -311,27 +317,19 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                         { label: 'Checkout' },
                     ]}
                 />
-                <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <Link
-                            href="/cart"
-                            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-                        >
-                            <ArrowLeft className="h-3.5 w-3.5" /> Back to Cart
-                        </Link>
-                        <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                            Secure Checkout
-                        </h1>
-                    </div>
-                    <Badge variant="success" className="gap-1.5 px-3 py-1">
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
+                    <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-3xl">
+                        Secure Checkout
+                    </h1>
+                    <Badge variant="success" className="shrink-0 gap-1.5 px-2.5 py-1 text-xs">
                         <ShieldCheck className="h-3.5 w-3.5" /> 100% Protected Order
                     </Badge>
                 </div>
 
-                <form onSubmit={handleSubmit} className="grid gap-8 lg:grid-cols-12">
-                    <div className="space-y-6 lg:col-span-8">
+                <form onSubmit={handleSubmit} className="grid min-w-0 gap-6 lg:grid-cols-12 lg:gap-8">
+                    <div className="min-w-0 space-y-5 sm:space-y-6 lg:col-span-8">
                         {addresses.length > 0 && (
-                            <section className="rounded-2xl border border-border bg-card p-6 shadow-2xs">
+                            <section className="rounded-2xl border border-border bg-card p-4 shadow-2xs sm:p-6">
                                 <div className="mb-4 flex items-center gap-2">
                                     <MapPin className="h-5 w-5 text-primary" />
                                     <h2 className="text-base font-semibold text-foreground">Saved Delivery Addresses</h2>
@@ -366,7 +364,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                             </section>
                         )}
 
-                        <section className="rounded-2xl border border-border bg-card p-6 shadow-2xs">
+                        <section className="rounded-2xl border border-border bg-card p-4 shadow-2xs sm:p-6">
                             <div className="mb-4 flex items-center gap-2">
                                 <MapPin className="h-5 w-5 text-primary" />
                                 <h2 className="text-base font-semibold text-foreground">1. Delivery Details</h2>
@@ -407,8 +405,19 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         placeholder="you@example.com (optional)"
                                     />
                                 </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="address_line_1" required>Street / House / Road</Label>
+                                    <Input
+                                        id="address_line_1"
+                                        leftIcon={Home}
+                                        value={addressLine1}
+                                        onChange={(e) => setAddressLine1(e.target.value)}
+                                        placeholder="House 12, Road 4, Block B"
+                                        required
+                                    />
+                                </div>
                                 <div className="grid gap-4 sm:grid-cols-3">
-                                    <div className="space-y-1.5">
+                                    <div className="min-w-0 space-y-1.5">
                                         <Label htmlFor="division" required>Division</Label>
                                         <SearchableSelect
                                             id="division"
@@ -428,7 +437,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                             }}
                                         />
                                     </div>
-                                    <div className="space-y-1.5">
+                                    <div className="min-w-0 space-y-1.5">
                                         <Label htmlFor="district" required>District (Jela)</Label>
                                         <SearchableSelect
                                             id="district"
@@ -444,7 +453,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                             }}
                                         />
                                     </div>
-                                    <div className="space-y-1.5">
+                                    <div className="min-w-0 space-y-1.5">
                                         <Label htmlFor="thana" required>Thana / Upazila</Label>
                                         <SearchableSelect
                                             id="thana"
@@ -457,29 +466,18 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         />
                                     </div>
                                 </div>
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="address_line_1" required>Street / House / Road</Label>
-                                    <Input
-                                        id="address_line_1"
-                                        leftIcon={Home}
-                                        value={addressLine1}
-                                        onChange={(e) => setAddressLine1(e.target.value)}
-                                        placeholder="House 12, Road 4, Block B"
-                                        required
-                                    />
-                                </div>
                             </div>
                         </section>
 
                         {shippingMethods.length > 0 && (
-                            <section className="rounded-2xl border border-border bg-card p-6 shadow-2xs">
+                            <section className="rounded-2xl border border-border bg-card p-4 shadow-2xs sm:p-6">
                                 <div className="mb-4 flex items-center gap-2">
                                     <Truck className="h-5 w-5 text-primary" />
                                     <h2 className="text-base font-semibold text-foreground">2. Delivery Method</h2>
                                 </div>
                                 <RadioGroup
                                     value={shippingMethodId ? String(shippingMethodId) : ''}
-                                    onValueChange={(val) => setShippingMethodId(Number(val))}
+                                    onValueChange={(val) => handleShippingChange(Number(val))}
                                     className="sm:grid-cols-2"
                                 >
                                     {shippingMethods.map((m) => (
@@ -497,7 +495,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                             </section>
                         )}
 
-                        <section className="rounded-2xl border border-border bg-card p-6 shadow-2xs">
+                        <section className="rounded-2xl border border-border bg-card p-4 shadow-2xs sm:p-6">
                             <div className="mb-4 flex items-center gap-2">
                                 <CreditCard className="h-5 w-5 text-primary" />
                                 <h2 className="text-base font-semibold text-foreground">3. Payment Method</h2>
@@ -543,8 +541,8 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                         </section>
                     </div>
 
-                    <aside className="lg:col-span-4">
-                        <div className="sticky top-24 space-y-5 rounded-2xl border border-border bg-card p-6 shadow-xs">
+                    <aside className="min-w-0 lg:col-span-4">
+                        <div className="sticky top-24 space-y-5 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6">
                             <div className="flex items-center justify-between border-b border-border pb-3">
                                 <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                                     <ShoppingBag className="h-4 w-4 text-primary" /> Order Summary
@@ -566,6 +564,11 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         </div>
                                         <div className="min-w-0 flex-1">
                                             <p className="truncate font-medium text-foreground">{item.name}</p>
+                                            {formatVariantLabel(item.variant_name, item.variant_attributes) && (
+                                                <p className="text-xs leading-relaxed text-muted-foreground break-words">
+                                                    {formatVariantLabel(item.variant_name, item.variant_attributes)}
+                                                </p>
+                                            )}
                                             <p className="text-xs text-muted-foreground">
                                                 Qty: {item.quantity} × {formatPrice(item.unit_price, app.currencySymbol)}
                                             </p>
@@ -603,6 +606,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         variant="outline"
                                         onClick={handleApplyCoupon}
                                         loading={applyingCoupon}
+                                        disabled={!couponCode.trim() || applyingCoupon}
                                         className="h-10 shrink-0"
                                     >
                                         Apply
@@ -623,11 +627,17 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                 )}
                                 <div className="flex justify-between">
                                     <dt className="text-muted-foreground">Shipping</dt>
-                                    <dd className="font-medium">{formatPrice(shippingCharge, app.currencySymbol)}</dd>
+                                    <dd className="font-medium">{formatPrice(cart.shipping_charge, app.currencySymbol)}</dd>
                                 </div>
+                                {cart.tax_amount > 0 && (
+                                    <div className="flex justify-between">
+                                        <dt className="text-muted-foreground">Tax</dt>
+                                        <dd className="font-medium">{formatPrice(cart.tax_amount, app.currencySymbol)}</dd>
+                                    </div>
+                                )}
                                 <div className="flex justify-between border-t border-border pt-3 text-base font-bold text-foreground">
                                     <dt>Payable Total</dt>
-                                    <dd className="text-primary">{formatPrice(finalTotal, app.currencySymbol)}</dd>
+                                    <dd className="text-primary">{formatPrice(cart.grand_total, app.currencySymbol)}</dd>
                                 </div>
                             </dl>
 
@@ -645,6 +655,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                 loading={submitting}
                                 disabled={cart.items.length === 0}
                             >
+                                <CheckCircle2 />
                                 {submitting ? 'Confirming Order...' : 'Confirm & Place Order'}
                             </Button>
                         </div>

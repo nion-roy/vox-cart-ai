@@ -34,7 +34,7 @@ return new class extends Migration
             $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
             $table->string('guest_token', 80)->nullable()->index();
             $table->string('customer_name', 120);
-            $table->string('customer_email', 160);
+            $table->string('customer_email', 160)->nullable();
             $table->string('customer_phone', 30);
             $table->string('status', 30)->default('pending')->index();
             $table->string('payment_status', 30)->default('pending')->index();
@@ -48,6 +48,7 @@ return new class extends Migration
             $table->decimal('tax_amount', 12, 2)->default(0);
             $table->decimal('grand_total', 12, 2);
             $table->text('notes')->nullable();
+            $table->date('follow_up_at')->nullable()->index();
             $table->timestamp('confirmed_at')->nullable();
             $table->timestamp('cancelled_at')->nullable();
             $table->string('cancellation_reason')->nullable();

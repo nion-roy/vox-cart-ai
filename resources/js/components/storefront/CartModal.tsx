@@ -15,7 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { useToast } from '@/components/shared/ToastProvider';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, formatVariantLabel } from '@/lib/utils';
+import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
 import type { Cart as CartType } from '@/types';
 
 interface CartModalProps {
@@ -31,6 +32,7 @@ export function CartModal({ open, onClose }: CartModalProps) {
     const [couponBusy, setCouponBusy] = useState(false);
     const [couponCode, setCouponCode] = useState('');
     const { toast } = useToast();
+    useLockBodyScroll(open);
 
     const syncCartState = useCallback((nextCart: CartType) => {
         setCart(nextCart);
@@ -238,9 +240,9 @@ export function CartModal({ open, onClose }: CartModalProps) {
                                                 >
                                                     {item.name}
                                                 </Link>
-                                                {item.variant_name && (
-                                                    <p className="truncate text-xs text-muted-foreground">
-                                                        {item.variant_name}
+                                                {formatVariantLabel(item.variant_name, item.variant_attributes) && (
+                                                    <p className="text-xs leading-relaxed text-muted-foreground break-words">
+                                                        {formatVariantLabel(item.variant_name, item.variant_attributes)}
                                                     </p>
                                                 )}
                                             </div>
@@ -313,7 +315,12 @@ export function CartModal({ open, onClose }: CartModalProps) {
                                     Remove
                                 </Button>
                             ) : (
-                                <Button type="submit" variant="outline" disabled={couponBusy} className="h-10 shrink-0">
+                                <Button
+                                    type="submit"
+                                    variant="outline"
+                                    disabled={!couponCode.trim() || couponBusy}
+                                    className="h-10 shrink-0"
+                                >
                                     Apply
                                 </Button>
                             )}

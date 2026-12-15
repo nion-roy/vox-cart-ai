@@ -24,6 +24,21 @@ class OrderService
     public function listForUser(User $user, int $perPage = 10): LengthAwarePaginator
     {
         return Order::query()
+            ->select([
+                'id',
+                'user_id',
+                'order_number',
+                'customer_name',
+                'status',
+                'payment_status',
+                'payment_method',
+                'subtotal',
+                'discount_amount',
+                'shipping_charge',
+                'tax_amount',
+                'grand_total',
+                'created_at',
+            ])
             ->where('user_id', $user->id)
             ->with(['items:id,order_id,product_name,variant_name,unit_price,quantity,line_total', 'shipment'])
             ->latest('id')
@@ -33,9 +48,31 @@ class OrderService
     public function findForUser(User $user, string $orderNumber): ?Order
     {
         return Order::query()
+            ->select([
+                'id',
+                'user_id',
+                'order_number',
+                'customer_name',
+                'customer_email',
+                'customer_phone',
+                'status',
+                'payment_status',
+                'payment_method',
+                'subtotal',
+                'discount_amount',
+                'shipping_charge',
+                'tax_amount',
+                'grand_total',
+                'created_at',
+            ])
             ->where('user_id', $user->id)
             ->where('order_number', $orderNumber)
-            ->with(['items', 'addresses', 'statusHistories', 'shipment'])
+            ->with([
+                'items:id,order_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+                'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+                'statusHistories:id,order_id,from_status,to_status,note,created_at',
+                'shipment',
+            ])
             ->first();
     }
 

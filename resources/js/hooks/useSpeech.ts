@@ -23,44 +23,58 @@ export function useSpeech(defaultLanguage = 'en-US') {
     const [language, setLanguage] = useState(defaultLanguage);
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
-    const [muted, setMuted] = useState(false);
+    const [muted, setMuted] = useState(true);
     const [transcript, setTranscript] = useState('');
     const [error, setError] = useState<string | null>(null);
     const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+    const mediaStreamRef = useRef<MediaStream | null>(null);
+    const silenceTimerRef = useRef<number | null>(null);
+    const maxTimerRef = useRef<number | null>(null);
+    const audioContextRef = useRef<AudioContext | null>(null);
 
-    const speechSupported =
+    const mediaSupported =
+        typeof window !== 'undefined' &&
+        typeof navigator !== 'undefined' &&
+        Boolean(navigator.mediaDevices?.getUserMedia) &&
+        typeof MediaRecorder !== 'undefined';
+
+    const legacySpeechSupported =
         typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+    const speechSupported = mediaSupported || legacySpeechSupported;
     const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
+    const cleanupAudio = useCallback(() => {
+        if (silenceTimerRef.current !== null) {
+            window.clearInterval(silenceTimerRef.current);
+            silenceTimerRef.current = null;
+        }
+        if (maxTimerRef.current !== null) {
+            window.clearTimeout(maxTimerRef.current);
+            maxTimerRef.current = null;
+        }
+        if (audioContextRef.current) {
+            audioContextRef.current.close().catch(() => {});
+            audioContextRef.current = null;
+        }
+        if (mediaStreamRef.current) {
+            mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+            mediaStreamRef.current = null;
+        }
+        mediaRecorderRef.current = null;
+    }, []);
+
     const stopListening = useCallback(() => {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            mediaRecorderRef.current.stop();
+        }
         recognitionRef.current?.stop();
         setListening(false);
     }, []);
 
-    const startListening = useCallback(
+    const startLegacyRecognition = useCallback(
         (onFinalTranscript: (text: string) => void) => {
-            if (typeof window !== 'undefined' && !window.isSecureContext) {
-                const msg =
-                    'Voice input requires HTTPS (or localhost). On a phone over HTTP, the browser blocks microphone access. Use HTTPS or type below.';
-                setError(msg);
-                axios
-                    .post('/api/v1/voice/client-error', {
-                        error_code: 'insecure-context',
-                        language,
-                        details: `${window.location.origin} is not a secure context`,
-                    })
-                    .catch(() => {});
-                return;
-            }
-
-            if (!speechSupported) {
-                setError('Browser speech recognition is not supported here. Please type your request.');
-                return;
-            }
-
-            setError(null);
-            setTranscript('');
-
             const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRec) return;
 
@@ -80,28 +94,8 @@ export function useSpeech(defaultLanguage = 'en-US') {
             };
 
             rec.onerror = (event) => {
-                const errorMessages: Record<string, string> = {
-                    'audio-capture':
-                        'No microphone was detected or it is unavailable. Please check your mic or type your request below.',
-                    'not-allowed':
-                        'Microphone permission denied. Please allow microphone access or type your request.',
-                    'service-not-allowed':
-                        'Speech service is blocked in this browser. Please type your request below.',
-                    'no-speech': 'No speech was detected. Please try speaking again.',
-                    network: 'Speech recognition network error. Please check your connection or type your request.',
-                };
-
-                const friendly = errorMessages[event.error] ?? `Speech error: ${event.error}`;
-                setError(friendly);
+                setError(`Speech error: ${event.error}`);
                 setListening(false);
-
-                axios
-                    .post('/api/v1/voice/client-error', {
-                        error_code: event.error,
-                        language,
-                        details: friendly,
-                    })
-                    .catch(() => {});
             };
 
             rec.onend = () => {
@@ -112,7 +106,137 @@ export function useSpeech(defaultLanguage = 'en-US') {
             setListening(true);
             rec.start();
         },
-        [language, speechSupported]
+        [language]
+    );
+
+    const startListening = useCallback(
+        async (onFinalTranscript: (text: string) => void) => {
+            if (typeof window !== 'undefined' && !window.isSecureContext) {
+                const msg =
+                    'Voice input requires HTTPS (or localhost). Use HTTPS or type below.';
+                setError(msg);
+                return;
+            }
+
+            if (!speechSupported) {
+                setError('Voice input is not supported in this browser. Please type your request.');
+                return;
+            }
+
+            setError(null);
+            setTranscript('');
+
+            if (!mediaSupported) {
+                startLegacyRecognition(onFinalTranscript);
+                return;
+            }
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaStreamRef.current = stream;
+
+                const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+                    ? 'audio/webm;codecs=opus'
+                    : MediaRecorder.isTypeSupported('audio/webm')
+                      ? 'audio/webm'
+                      : MediaRecorder.isTypeSupported('audio/mp4')
+                        ? 'audio/mp4'
+                        : '';
+
+                const recorder = preferredMime
+                    ? new MediaRecorder(stream, { mimeType: preferredMime })
+                    : new MediaRecorder(stream);
+
+                mediaRecorderRef.current = recorder;
+                const chunks: Blob[] = [];
+
+                recorder.ondataavailable = (e) => {
+                    if (e.data && e.data.size > 0) {
+                        chunks.push(e.data);
+                    }
+                };
+
+                recorder.onstop = async () => {
+                    const mimeType = recorder.mimeType || 'audio/webm';
+                    cleanupAudio();
+                    setListening(false);
+
+                    if (chunks.length === 0) return;
+                    const blob = new Blob(chunks, { type: mimeType });
+                    if (blob.size < 500) return;
+
+                    setTranscript('Transcribing...');
+                    try {
+                        const formData = new FormData();
+                        const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+                        formData.append('audio', blob, `voice.${ext}`);
+                        const res = await axios.post<{ text?: string }>('/api/v1/voice/transcribe', formData, {
+                            headers: { 'Content-Type': 'multipart/form-data' },
+                        });
+                        const text = (res.data?.text ?? '').trim();
+                        setTranscript('');
+                        if (text) {
+                            onFinalTranscript(text);
+                        } else {
+                            setError('No speech detected. Please try speaking again.');
+                        }
+                    } catch {
+                        setTranscript('');
+                        setError('Could not transcribe voice. Please try again or type below.');
+                    }
+                };
+
+                recorder.start(250);
+                setListening(true);
+
+                // Auto-stop after ~1.6s of silence once speech starts (max 15s)
+                try {
+                    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+                    if (AudioCtx) {
+                        const ctx = new AudioCtx();
+                        audioContextRef.current = ctx;
+                        const source = ctx.createMediaStreamSource(stream);
+                        const analyser = ctx.createAnalyser();
+                        analyser.fftSize = 512;
+                        source.connect(analyser);
+
+                        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+                        let spokeAtLeastOnce = false;
+                        let lastSpeechAt = Date.now();
+
+                        silenceTimerRef.current = window.setInterval(() => {
+                            analyser.getByteFrequencyData(dataArray);
+                            let sum = 0;
+                            for (let i = 0; i < dataArray.length; i += 1) {
+                                sum += dataArray[i];
+                            }
+                            const avg = sum / dataArray.length;
+                            if (avg > 10) {
+                                spokeAtLeastOnce = true;
+                                lastSpeechAt = Date.now();
+                            } else if (spokeAtLeastOnce && Date.now() - lastSpeechAt > 1600) {
+                                if (recorder.state !== 'inactive') {
+                                    recorder.stop();
+                                }
+                            }
+                        }, 150);
+                    }
+                } catch {
+                    // Ignore AudioContext errors; user can tap mic to stop or wait maxTimer
+                }
+
+                maxTimerRef.current = window.setTimeout(() => {
+                    if (recorder.state !== 'inactive') {
+                        recorder.stop();
+                    }
+                }, 15000);
+            } catch {
+                setListening(false);
+                cleanupAudio();
+                setError('Microphone permission denied or unavailable. Please allow mic access or type below.');
+            }
+        },
+        [cleanupAudio, mediaSupported, speechSupported, startLegacyRecognition]
     );
 
     const speak = useCallback(
@@ -149,12 +273,13 @@ export function useSpeech(defaultLanguage = 'en-US') {
 
     useEffect(() => {
         return () => {
+            cleanupAudio();
             recognitionRef.current?.stop();
             if (ttsSupported) {
                 window.speechSynthesis.cancel();
             }
         };
-    }, [ttsSupported]);
+    }, [cleanupAudio, ttsSupported]);
 
     return {
         language,

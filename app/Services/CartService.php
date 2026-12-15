@@ -6,6 +6,7 @@ use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\ShippingMethod;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -62,6 +63,12 @@ class CartService
             $variant = $variantId
                 ? ProductVariant::query()->active()->where('product_id', $product->id)->findOrFail($variantId)
                 : null;
+
+            if ($product->product_type === 'variable' && $variant === null) {
+                throw ValidationException::withMessages([
+                    'product_variant_id' => 'Please select a product variant.',
+                ]);
+            }
 
             $available = $this->inventory->getAvailableStock($product->id, $variant?->id);
             $cart = $this->resolveCart($user, $guestToken);
@@ -217,6 +224,32 @@ class CartService
         }
     }
 
+    /**
+     * @throws Throwable
+     */
+    public function updateShippingMethod(Cart $cart, int $shippingMethodId, ?User $user = null): Cart
+    {
+        DB::beginTransaction();
+
+        try {
+            $method = ShippingMethod::query()
+                ->select(['id', 'charge'])
+                ->active()
+                ->findOrFail($shippingMethodId);
+
+            $cart->shipping_charge = (float) $method->charge;
+            $cart->save();
+
+            $recalculated = $this->recalculate($cart, $user);
+            DB::commit();
+
+            return $recalculated;
+        } catch (Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        }
+    }
+
     public function recalculate(Cart $cart, ?User $user = null): Cart
     {
         $cart = $this->loadCartRelations($cart);
@@ -237,7 +270,7 @@ class CartService
         }
 
         $discount = 0.0;
-        if ($cart->coupon_id && $subtotal > 0) {
+        if ($cart->coupon_id && $subtotal > 0 && $cart->coupon) {
             try {
                 $couponResult = $this->coupons->validateAndCalculate($cart->coupon->code, $subtotal, $user);
                 $discount = $couponResult['discount'];
@@ -272,12 +305,15 @@ class CartService
             return;
         }
 
+        $userCartItems = CartItem::query()
+            ->select(['id', 'cart_id', 'product_id', 'product_variant_id', 'quantity'])
+            ->where('cart_id', $userCart->id)
+            ->get()
+            ->keyBy(fn (CartItem $i) => $i->product_id.':'.($i->product_variant_id ?? 0));
+
         foreach ($guestCart->items as $guestItem) {
-            $existing = CartItem::query()
-                ->where('cart_id', $userCart->id)
-                ->where('product_id', $guestItem->product_id)
-                ->where('product_variant_id', $guestItem->product_variant_id)
-                ->first();
+            $key = $guestItem->product_id.':'.($guestItem->product_variant_id ?? 0);
+            $existing = $userCartItems->get($key);
 
             if ($existing) {
                 $existing->increment('quantity', $guestItem->quantity);
@@ -301,13 +337,15 @@ class CartService
     {
         return $cart->load([
             'coupon:id,code,name,type,value',
-            'items' => fn ($q) => $q->with([
-                'product:id,name,slug,sku,price,sale_price',
-                'product.images:id,product_id,url,is_primary',
-                'product.inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
-                'variant:id,product_id,sku,name,price,sale_price',
-                'variant.inventory:id,product_id,product_variant_id,quantity,reserved_quantity',
-            ]),
+            'items' => fn ($q) => $q
+                ->select(['id', 'cart_id', 'product_id', 'product_variant_id', 'quantity', 'unit_price', 'line_total'])
+                ->with([
+                    'product:id,name,slug,sku,price,sale_price',
+                    'product.images:id,product_id,url,media_type,is_primary,sort_order',
+                    'product.inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
+                    'variant:id,product_id,sku,name,price,sale_price,attributes',
+                    'variant.inventory:id,product_id,product_variant_id,quantity,reserved_quantity',
+                ]),
         ]);
     }
 }

@@ -1,8 +1,12 @@
 <?php
 
+use App\Http\Controllers\Admin\AdminAttributeController;
+use App\Http\Controllers\Admin\AdminBrandController;
 use App\Http\Controllers\Admin\AdminCatalogController;
+use App\Http\Controllers\Admin\AdminCategoryController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminOperationsController;
+use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Api\V1\CartController;
 use App\Http\Controllers\Api\V1\CheckoutController;
 use App\Http\Controllers\Web\AccountController;
@@ -19,6 +23,7 @@ Route::inertia('/contact', 'Storefront/Contact')->name('contact');
 Route::inertia('/blog', 'Storefront/Blog')->name('blog');
 Route::get('/products', [CatalogController::class, 'index'])->name('catalog.index');
 Route::get('/products/{slug}', [CatalogController::class, 'show'])->name('catalog.show');
+Route::post('/products/{product:slug}/view', [CatalogController::class, 'recordView'])->name('catalog.view');
 Route::get('/cart', [CartPageController::class, 'cart'])->name('cart.index');
 Route::prefix('cart-api')->group(function (): void {
     Route::get('/', [CartController::class, 'show']);
@@ -27,6 +32,7 @@ Route::prefix('cart-api')->group(function (): void {
     Route::delete('/items/{item}', [CartController::class, 'removeItem']);
     Route::post('/coupon', [CartController::class, 'applyCoupon']);
     Route::delete('/coupon', [CartController::class, 'removeCoupon']);
+    Route::patch('/shipping', [CartController::class, 'updateShipping']);
 });
 Route::get('/checkout', [CartPageController::class, 'checkout'])->name('checkout.index');
 Route::post('/checkout-api', [CheckoutController::class, 'store']);
@@ -44,14 +50,33 @@ Route::middleware('auth')->group(function (): void {
 
 Route::middleware(['auth', 'role:super-admin,admin,manager'])->prefix('admin')->name('admin.')->group(function (): void {
     Route::get('/', [AdminDashboardController::class, 'index'])->name('dashboard');
-    Route::get('/products', [AdminDashboardController::class, 'products'])->name('products');
-    Route::post('/products', [AdminCatalogController::class, 'storeProduct'])->name('products.store');
-    Route::get('/categories', [AdminCatalogController::class, 'categories'])->name('categories');
-    Route::post('/categories', [AdminCatalogController::class, 'storeCategory'])->name('categories.store');
-    Route::get('/brands', [AdminCatalogController::class, 'brands'])->name('brands');
-    Route::post('/brands', [AdminCatalogController::class, 'storeBrand'])->name('brands.store');
+    Route::get('/products', [AdminProductController::class, 'index'])->name('products');
+    Route::get('/products/create', [AdminProductController::class, 'create'])->name('products.create');
+    Route::post('/products', [AdminProductController::class, 'store'])->name('products.store');
+    Route::get('/products/{product:slug}', [AdminProductController::class, 'show'])->name('products.show');
+    Route::get('/products/{product:slug}/edit', [AdminProductController::class, 'edit'])->name('products.edit');
+    Route::put('/products/{product:slug}', [AdminProductController::class, 'update'])->name('products.update');
+    Route::delete('/products/{product:slug}', [AdminProductController::class, 'destroy'])->name('products.destroy');
+    Route::post('/products/{product:slug}/stock-adjust', [AdminProductController::class, 'adjustStock'])->name('products.stock-adjust');
+    Route::get('/categories', [AdminCategoryController::class, 'index'])->name('categories');
+    Route::post('/categories', [AdminCategoryController::class, 'store'])->name('categories.store');
+    Route::put('/categories/{category}', [AdminCategoryController::class, 'update'])->name('categories.update');
+    Route::delete('/categories/{category}', [AdminCategoryController::class, 'destroy'])->name('categories.destroy');
+    Route::get('/brands', [AdminBrandController::class, 'index'])->name('brands');
+    Route::post('/brands', [AdminBrandController::class, 'store'])->name('brands.store');
+    Route::put('/brands/{brand}', [AdminBrandController::class, 'update'])->name('brands.update');
+    Route::delete('/brands/{brand}', [AdminBrandController::class, 'destroy'])->name('brands.destroy');
+    Route::get('/attributes', [AdminAttributeController::class, 'index'])->name('attributes');
+    Route::post('/attributes', [AdminAttributeController::class, 'store'])->name('attributes.store');
+    Route::put('/attributes/{attribute}', [AdminAttributeController::class, 'update'])->name('attributes.update');
+    Route::delete('/attributes/{attribute}', [AdminAttributeController::class, 'destroy'])->name('attributes.destroy');
     Route::get('/inventory', [AdminCatalogController::class, 'inventory'])->name('inventory');
     Route::post('/inventory/{inventory}/adjust', [AdminCatalogController::class, 'adjustInventory'])->name('inventory.adjust');
+    Route::get('/stock-adjustments', [AdminCatalogController::class, 'stockAdjustments'])->name('stock-adjustments');
+    Route::get('/stock-adjustments/create', [AdminCatalogController::class, 'createStockAdjustment'])->name('stock-adjustments.create');
+    Route::get('/stock-adjustments/search', [AdminCatalogController::class, 'searchStockItems'])->name('stock-adjustments.search');
+    Route::post('/stock-adjustments', [AdminCatalogController::class, 'storeBulkStockAdjustment'])->name('stock-adjustments.store');
+    Route::get('/stock-adjustments/{batch:reference_number}/invoice', [AdminCatalogController::class, 'stockAdjustmentInvoice'])->name('stock-adjustments.invoice');
 
     Route::get('/orders', [AdminDashboardController::class, 'orders'])->name('orders');
     Route::get('/orders/products/search', [AdminDashboardController::class, 'searchOrderProducts'])->name('orders.products.search');
@@ -81,9 +106,13 @@ Route::middleware(['auth', 'role:super-admin,admin,manager'])->prefix('admin')->
     Route::delete('/reviews/{review}', [AdminOperationsController::class, 'destroyReview'])->name('reviews.destroy');
     Route::get('/coupons', [AdminOperationsController::class, 'coupons'])->name('coupons');
     Route::post('/coupons', [AdminOperationsController::class, 'storeCoupon'])->name('coupons.store');
+    Route::put('/coupons/{coupon}', [AdminOperationsController::class, 'updateCoupon'])->name('coupons.update');
+    Route::delete('/coupons/{coupon}', [AdminOperationsController::class, 'destroyCoupon'])->name('coupons.destroy');
     Route::get('/payments', [AdminOperationsController::class, 'payments'])->name('payments');
     Route::get('/shipping', [AdminOperationsController::class, 'shipping'])->name('shipping');
     Route::post('/shipping', [AdminOperationsController::class, 'storeShippingMethod'])->name('shipping.store');
+    Route::put('/shipping/{shippingMethod}', [AdminOperationsController::class, 'updateShippingMethod'])->name('shipping.update');
+    Route::delete('/shipping/{shippingMethod}', [AdminOperationsController::class, 'destroyShippingMethod'])->name('shipping.destroy');
     Route::get('/ai', [AdminDashboardController::class, 'aiLogs'])->name('ai');
     Route::get('/audit-logs', [AdminOperationsController::class, 'auditLogs'])->name('audit-logs');
     Route::get('/settings', [AdminOperationsController::class, 'settings'])->name('settings');

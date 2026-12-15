@@ -28,6 +28,7 @@ class ProductResource extends JsonResource
             'name' => $this->name,
             'slug' => $this->slug,
             'sku' => $this->sku,
+            'product_type' => $this->product_type,
             'short_description' => $this->short_description,
             'description' => $this->when(isset($this->description), $this->description),
             'specifications' => $this->when(isset($this->specifications), $this->specifications),
@@ -37,6 +38,7 @@ class ProductResource extends JsonResource
             'is_featured' => (bool) $this->is_featured,
             'rating_avg' => (float) $this->rating_avg,
             'reviews_count' => (int) $this->reviews_count,
+            'views_count' => (int) ($this->views_count ?? 0),
             'available_stock' => $availableStock,
             'primary_image' => $primaryImage,
             'category' => $this->whenLoaded('category', fn () => [

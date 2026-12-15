@@ -40,6 +40,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Textarea } from '@/components/ui/textarea';
 import { Pagination, type LaravelPaginator } from '@/components/shared/Pagination';
 import { TableSearch } from '@/components/shared/TableSearch';
+import { OrderInvoiceModal } from '@/components/admin/OrderInvoiceModal';
 import bdLocations from '@/data/bdLocations.json';
 import { formatPrice } from '@/lib/utils';
 
@@ -168,6 +169,7 @@ export default function Orders({
     const [courierModalOpen, setCourierModalOpen] = useState(false);
     const [selectedOrder, setSelectedOrder] = useState<AdminOrderRow | null>(null);
     const [syncingOrderId, setSyncingOrderId] = useState<number | null>(null);
+    const [invoiceOrder, setInvoiceOrder] = useState<AdminOrderRow | null>(null);
 
     const [fraudModalOpen, setFraudModalOpen] = useState(false);
     const [fraudCustomerName, setFraudCustomerName] = useState('');
@@ -1009,28 +1011,33 @@ export default function Orders({
                                                             <Button
                                                                 type="button"
                                                                 variant="outline"
-                                                                size="sm"
+                                                                size="icon"
                                                                 title="Open order details & customer history"
+                                                                aria-label="Order details"
                                                             >
                                                                 <Pencil />
-                                                                Details
                                                             </Button>
                                                         </Link>
                                                         <Button
                                                             type="button"
                                                             variant="outline"
-                                                            size="sm"
+                                                            size="icon"
                                                             onClick={() => openCourierModal(o)}
+                                                            title={o.shipment ? 'Update courier' : 'Assign courier'}
+                                                            aria-label={o.shipment ? 'Update courier' : 'Assign courier'}
                                                         >
                                                             <Truck />
-                                                            {o.shipment ? 'Courier' : 'Assign'}
                                                         </Button>
-                                                        <Link href={`/admin/orders/${o.id}/invoice`}>
-                                                            <Button variant="outline" size="sm">
-                                                                <FileText />
-                                                                Invoice
-                                                            </Button>
-                                                        </Link>
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="icon"
+                                                            onClick={() => setInvoiceOrder(o)}
+                                                            title="View invoice"
+                                                            aria-label="View invoice"
+                                                        >
+                                                            <FileText />
+                                                        </Button>
                                                     </div>
                                                 </td>
                                             </tr>
@@ -1692,6 +1699,12 @@ export default function Orders({
                     </Dialog.Content>
                 </Dialog.Portal>
             </Dialog.Root>
+
+            <OrderInvoiceModal
+                orderId={invoiceOrder?.id ?? null}
+                initialOrder={invoiceOrder as never}
+                onClose={() => setInvoiceOrder(null)}
+            />
         </AdminLayout>
     );
 }

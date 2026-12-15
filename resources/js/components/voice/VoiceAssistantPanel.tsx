@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import axios from 'axios';
-import { Mic, MicOff, Send, Volume2, VolumeX, X, Square, Sparkles } from 'lucide-react';
+import { Mic, MicOff, Send, Volume2, VolumeX, X, Square, Sparkles, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useSpeech } from '@/hooks/useSpeech';
 import { formatPrice } from '@/lib/utils';
+import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
 import type { Product } from '@/types';
 
 interface ImagePreviewData {
@@ -32,6 +33,7 @@ interface VoiceMessageItem {
         intent?: string;
         summary: string;
     } | null;
+    readyToConfirm?: boolean;
 }
 
 interface VoiceAssistantPanelProps {
@@ -53,11 +55,16 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
         stopListening,
         speak,
         stopSpeaking,
-    } = useSpeech('en-US');
+    } = useSpeech('bn-BD');
 
     const [messages, setMessages] = useState<VoiceMessageItem[]>(() => {
         if (typeof window === 'undefined') return [];
         try {
+            const lastActive = Number(window.sessionStorage.getItem('voxcart_voice_last_active') || '0');
+            if (lastActive > 0 && Date.now() - lastActive >= 3600_000) {
+                window.sessionStorage.removeItem('voxcart_voice_messages');
+                return [];
+            }
             const cached = window.sessionStorage.getItem('voxcart_voice_messages');
             return cached ? (JSON.parse(cached) as VoiceMessageItem[]) : [];
         } catch {
@@ -67,9 +74,14 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
     const [historyLoaded, setHistoryLoaded] = useState(false);
     const [inputText, setInputText] = useState('');
     const [loading, setLoading] = useState(false);
-    const [viewportStyle, setViewportStyle] = useState<{ height?: string; maxHeight?: string; bottom?: string }>({});
+    const [resetting, setResetting] = useState(false);
+    const [isMobile, setIsMobile] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.innerWidth < 640 : false
+    );
+    const [mobileViewportStyle, setMobileViewportStyle] = useState<React.CSSProperties>({});
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    useLockBodyScroll(open && isMobile);
 
     useEffect(() => {
         const el = textareaRef.current;
@@ -94,6 +106,43 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
     }, [messages]);
 
     useEffect(() => {
+        if (!open || typeof window === 'undefined') {
+            setMobileViewportStyle({});
+            return;
+        }
+
+        const syncMobileViewport = () => {
+            const mobile = window.innerWidth < 640;
+            setIsMobile(mobile);
+            if (!mobile) {
+                setMobileViewportStyle({});
+                return;
+            }
+            const vv = window.visualViewport;
+            if (!vv) {
+                setMobileViewportStyle({});
+                return;
+            }
+            setMobileViewportStyle({
+                top: `${Math.round(vv.offsetTop)}px`,
+                height: `${Math.round(vv.height)}px`,
+                bottom: 'auto',
+            });
+        };
+
+        syncMobileViewport();
+        window.visualViewport?.addEventListener('resize', syncMobileViewport);
+        window.visualViewport?.addEventListener('scroll', syncMobileViewport);
+        window.addEventListener('resize', syncMobileViewport);
+
+        return () => {
+            window.visualViewport?.removeEventListener('resize', syncMobileViewport);
+            window.visualViewport?.removeEventListener('scroll', syncMobileViewport);
+            window.removeEventListener('resize', syncMobileViewport);
+        };
+    }, [open]);
+
+    useEffect(() => {
         if (!open) return;
         scrollToBottom();
         const raf = requestAnimationFrame(scrollToBottom);
@@ -102,64 +151,45 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
             cancelAnimationFrame(raf);
             clearTimeout(timer);
         };
-    }, [messages, listening, loading, open, viewportStyle.height, viewportStyle.maxHeight]);
+    }, [messages, listening, loading, open]);
 
     useEffect(() => {
-        if (!open || typeof window === 'undefined' || !window.visualViewport) return;
-
-        const updateViewport = () => {
-            const vv = window.visualViewport;
-            if (!vv) return;
-            const keyboardOffset = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
-            const isMobile = window.innerWidth < 640;
-            if (isMobile) {
-                const next = {
-                    height: `${Math.round(vv.height)}px`,
-                    maxHeight: `${Math.round(vv.height)}px`,
-                    bottom: `${keyboardOffset}px`,
-                };
-                setViewportStyle((prev) =>
-                    prev.height === next.height && prev.maxHeight === next.maxHeight && prev.bottom === next.bottom
-                        ? prev
-                        : next
-                );
-            } else {
-                const next = {
-                    maxHeight: `${Math.round(vv.height * 0.72)}px`,
-                    bottom: `${keyboardOffset + 20}px`,
-                };
-                setViewportStyle((prev) =>
-                    prev.height === undefined && prev.maxHeight === next.maxHeight && prev.bottom === next.bottom
-                        ? prev
-                        : next
-                );
+        if (typeof window === 'undefined') return;
+        const timer = window.setInterval(() => {
+            const lastActive = Number(window.sessionStorage.getItem('voxcart_voice_last_active') || '0');
+            if (lastActive > 0 && Date.now() - lastActive >= 3600_000) {
+                setMessages([]);
+                window.sessionStorage.removeItem('voxcart_voice_messages');
             }
-            requestAnimationFrame(scrollToBottom);
-        };
-
-        updateViewport();
-        window.visualViewport.addEventListener('resize', updateViewport);
-        window.visualViewport.addEventListener('scroll', updateViewport);
-        return () => {
-            window.visualViewport?.removeEventListener('resize', updateViewport);
-            window.visualViewport?.removeEventListener('scroll', updateViewport);
-        };
-    }, [open]);
+        }, 60_000);
+        return () => window.clearInterval(timer);
+    }, []);
 
     useEffect(() => {
         if (!open) return;
         axios
             .get('/api/v1/voice/history')
             .then((res) => {
-                const loaded = (res.data.messages ?? []).map(
-                    (m: { id: number; role: 'user' | 'assistant'; content: string; structured_payload?: { data?: { products?: Product[] }; confirmation?: { token: string; summary: string } } }) => ({
-                        id: m.id,
-                        role: m.role,
-                        content: m.content,
-                        products: m.structured_payload?.data?.products,
-                        confirmation: m.structured_payload?.confirmation ?? null,
-                    })
-                );
+                const loaded = (res.data.messages ?? [])
+                    .map(
+                        (m: {
+                            id: number;
+                            role: 'user' | 'assistant';
+                            content: string;
+                            structured_payload?: {
+                                data?: { products?: Product[]; ready_to_confirm?: boolean };
+                                confirmation?: { token: string; summary: string };
+                            };
+                        }) => ({
+                            id: m.id,
+                            role: m.role,
+                            content: m.content,
+                            products: m.structured_payload?.data?.products,
+                            confirmation: m.structured_payload?.confirmation ?? null,
+                            readyToConfirm: Boolean(m.structured_payload?.data?.ready_to_confirm),
+                        })
+                    )
+                    .sort((a: VoiceMessageItem, b: VoiceMessageItem) => Number(a.id) - Number(b.id));
                 setMessages(loaded);
             })
             .catch(() => {})
@@ -171,6 +201,9 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
         if (!trimmed || loading) return;
 
         setInputText('');
+        if (typeof window !== 'undefined') {
+            window.sessionStorage.setItem('voxcart_voice_last_active', String(Date.now()));
+        }
         setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', content: trimmed }]);
         setLoading(true);
 
@@ -188,6 +221,7 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
             const orderUrl = (res.data.data?.order_url as string | undefined) ?? null;
             const navigateTo = (res.data.data?.navigate_to as string | undefined) ?? null;
             const checkoutFields = res.data.data?.checkout_fields as Record<string, string> | undefined;
+            const readyToConfirm = Boolean(res.data.data?.ready_to_confirm);
             const confirmation = res.data.confirmation ?? null;
             const cartData = res.data.data?.cart as { items_count?: number } | undefined;
 
@@ -210,10 +244,25 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
 
             if (res.data.data?.clear_checkout_draft && typeof window !== 'undefined') {
                 window.sessionStorage.removeItem('voxcart_checkout_draft');
+                window.dispatchEvent(
+                    new CustomEvent('voxcart:checkout-update', {
+                        detail: {
+                            customer_name: '',
+                            customer_phone: '',
+                            customer_email: '',
+                            address_line_1: '',
+                            city: '',
+                        },
+                    })
+                );
+            }
+
+            if (typeof window !== 'undefined') {
+                window.sessionStorage.setItem('voxcart_voice_last_active', String(Date.now()));
             }
 
             setMessages((prev) => [
-                ...prev,
+                ...prev.map((m) => (m.readyToConfirm ? { ...m, readyToConfirm: false } : m)),
                 {
                     id: res.data.message_id ?? `a-${Date.now()}`,
                     role: 'assistant',
@@ -223,6 +272,7 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                     checkoutUrl,
                     orderUrl,
                     confirmation,
+                    readyToConfirm,
                 },
             ]);
             speak(reply, res.data.language);
@@ -244,17 +294,37 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
         }
     };
 
+    const handleResetChat = async () => {
+        if (resetting || loading) return;
+        setResetting(true);
+        stopSpeaking();
+        setMessages([]);
+        setInputText('');
+        if (typeof window !== 'undefined') {
+            window.sessionStorage.removeItem('voxcart_voice_messages');
+            window.sessionStorage.removeItem('voxcart_voice_last_active');
+            window.sessionStorage.removeItem('voxcart_checkout_draft');
+        }
+        try {
+            await axios.delete('/api/v1/voice/history');
+        } catch {
+            // ignore network/CSRF errors after clearing local chat UI
+        } finally {
+            setResetting(false);
+        }
+    };
+
     return (
         <div
-            style={viewportStyle}
+            style={mobileViewportStyle}
             aria-hidden={!open}
-            className={`fixed inset-0 z-50 flex h-dvh flex-col bg-card shadow-2xl transition-all duration-300 ease-out will-change-transform sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[540px] sm:max-h-[75vh] sm:w-[400px] sm:rounded-2xl sm:border sm:border-border sm:ring-1 sm:ring-primary/15 print:hidden ${
+            className={`fixed left-0 right-0 top-0 z-50 flex h-dvh flex-col bg-card shadow-2xl transition-opacity duration-200 ease-out sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[540px] sm:max-h-[75vh] sm:w-[400px] sm:rounded-2xl sm:border sm:border-border sm:ring-1 sm:ring-primary/15 print:hidden ${
                 open
-                    ? 'pointer-events-auto translate-y-0 opacity-100 sm:scale-100'
-                    : 'pointer-events-none translate-y-6 opacity-0 sm:scale-95'
+                    ? 'pointer-events-auto opacity-100'
+                    : 'pointer-events-none opacity-0'
             }`}
         >
-            <div className="flex select-none items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div className="flex shrink-0 select-none items-center justify-between gap-2 border-b border-border px-4 py-3">
                 <div className="flex min-w-0 items-center gap-2.5">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                         <Sparkles className="h-4 w-4" />
@@ -265,6 +335,18 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                     </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={handleResetChat}
+                        disabled={resetting || loading || messages.length === 0}
+                        loading={resetting}
+                        title="Reset chat"
+                        aria-label="Reset chat"
+                    >
+                        {!resetting && <RotateCcw className="h-4 w-4" />}
+                    </Button>
                     <Button variant="ghost" size="icon" onClick={() => setMuted(!muted)} title={muted ? 'Unmute' : 'Mute'}>
                         {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                     </Button>
@@ -276,18 +358,7 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
 
             <div
                 ref={scrollContainerRef}
-                onScroll={() => {
-                    if (typeof window !== 'undefined') {
-                        window.getSelection()?.removeAllRanges();
-                    }
-                    if (
-                        typeof document !== 'undefined' &&
-                        document.activeElement === textareaRef.current
-                    ) {
-                        textareaRef.current?.blur();
-                    }
-                }}
-                className="min-h-0 flex-1 touch-pan-y select-none space-y-4 overflow-y-auto overscroll-contain p-4"
+                className="min-h-0 flex-1 touch-pan-y select-text space-y-4 overflow-y-auto overscroll-contain p-4"
             >
                 {historyLoaded && messages.length === 0 && (
                     <div className="rounded-xl border border-dashed border-border p-4 text-xs text-muted-foreground">
@@ -302,9 +373,9 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                 )}
 
                 {messages.map((msg) => (
-                    <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                    <div key={msg.id} className={`flex min-w-0 flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
                         <div
-                            className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-sm ${
+                            className={`max-w-[85%] select-text whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-sm ${
                                 msg.role === 'user'
                                     ? 'bg-primary text-primary-foreground'
                                     : 'bg-muted text-foreground'
@@ -312,6 +383,20 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                         >
                             {msg.content}
                         </div>
+
+                        {msg.readyToConfirm && (
+                            <div className="mt-2 flex items-center gap-2">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={loading}
+                                    onClick={() => sendMessage('Confirm order')}
+                                    className="rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
+                                >
+                                    Confirm Order
+                                </Button>
+                            </div>
+                        )}
 
                         {msg.imagePreview && (
                             <div className="mt-2 w-full overflow-hidden rounded-xl border border-border bg-card">
@@ -348,18 +433,48 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                         )}
 
                         {msg.products && msg.products.length > 0 && (
-                            <div className="mt-2 grid w-full gap-2">
+                            <div className="mt-2 grid w-full min-w-0 grid-cols-1 gap-2">
                                 {msg.products.slice(0, 3).map((p, idx) => (
-                                    <Link
+                                    <div
                                         key={p.id}
-                                        href={`/products/${p.slug}`}
-                                        className="flex items-center justify-between rounded-xl border border-border bg-card p-2.5 text-xs hover:border-primary/40"
+                                        className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-xl border border-border bg-card p-2 text-left text-xs transition-colors hover:border-primary/40 hover:bg-muted/30"
                                     >
-                                        <span className="font-medium text-foreground">
-                                            #{idx + 1} {p.name}
-                                        </span>
-                                        <span className="font-bold text-primary">{formatPrice(p.effective_price)}</span>
-                                    </Link>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (typeof window !== 'undefined') {
+                                                    window.dispatchEvent(
+                                                        new CustomEvent('voxcart:quick-view', { detail: { product: p } })
+                                                    );
+                                                }
+                                            }}
+                                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                                        >
+                                            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-border bg-slate-100 sm:h-11 sm:w-11">
+                                                <img
+                                                    src={p.primary_image || p.images?.[0]?.url || '/images/product-placeholder.svg'}
+                                                    alt={p.name}
+                                                    className="h-full w-full object-cover"
+                                                />
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <p className="truncate font-medium text-foreground">
+                                                    #{idx + 1} {p.name}
+                                                </p>
+                                                <p className="mt-0.5 font-bold text-primary">
+                                                    {formatPrice(p.effective_price)}
+                                                </p>
+                                            </div>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={loading}
+                                            onClick={() => sendMessage(`Order ${p.name}`)}
+                                            className="shrink-0 cursor-pointer whitespace-nowrap rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                                        >
+                                            Buy Now
+                                        </button>
+                                    </div>
                                 ))}
                             </div>
                         )}
@@ -367,15 +482,15 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                     </div>
                 ))}
 
-                {listening && (
+                {(listening || transcript) && (
                     <div className="rounded-xl bg-indigo-50 p-3 text-xs font-medium text-indigo-700">
-                        Listening ({language})... {transcript || 'Speak now'}
+                        {listening ? `Listening... ${transcript || 'Speak now'}` : transcript}
                     </div>
                 )}
                 {error && <div className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{error}</div>}
             </div>
 
-            <div className="space-y-2 p-3">
+            <div className="shrink-0 space-y-2 border-t border-border bg-card p-3">
                 {speaking && (
                     <Button type="button" variant="outline" size="sm" onClick={stopSpeaking} className="w-full gap-1.5">
                         <Square className="h-3.5 w-3.5" /> Stop Speaking
@@ -414,8 +529,8 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                             }
                         }}
                         placeholder="Ask your query..."
-                        disabled={loading}
-                        className="min-h-10 max-h-36 flex-1 resize-none overflow-y-auto overscroll-contain rounded-lg border border-input bg-card px-3 py-2 text-base leading-snug text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none disabled:opacity-50 sm:text-sm"
+                        readOnly={loading}
+                        className="min-h-10 max-h-36 flex-1 resize-none overflow-y-auto overscroll-contain rounded-lg border border-input bg-card px-3 py-2 text-base leading-snug text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none sm:text-sm"
                     />
                     <Button type="submit" size="icon" className="shrink-0" loading={loading} disabled={!inputText.trim()}>
                         {!loading && <Send className="h-4 w-4" />}

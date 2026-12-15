@@ -21,13 +21,30 @@ return new class extends Migration
             $table->unique(['product_id', 'product_variant_id']);
         });
 
+        Schema::create('stock_adjustment_batches', function (Blueprint $table): void {
+            $table->id();
+            $table->string('reference_number', 50)->unique();
+            $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
+            $table->string('type', 40)->index();
+            $table->string('direction', 10)->default('in');
+            $table->string('reason');
+            $table->unsignedInteger('total_items')->default(0);
+            $table->integer('total_quantity')->default(0);
+            $table->decimal('total_cost', 12, 2)->default(0);
+            $table->timestamp('adjusted_at')->useCurrent()->index();
+            $table->timestamps();
+        });
+
         Schema::create('stock_movements', function (Blueprint $table): void {
             $table->id();
+            $table->foreignId('stock_adjustment_batch_id')->nullable()->constrained('stock_adjustment_batches')->nullOnDelete();
             $table->foreignId('inventory_id')->constrained()->cascadeOnDelete();
             $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
             $table->string('type', 40)->index(); // initial, adjustment, reserve, release, sale, return
             $table->integer('quantity_delta');
             $table->integer('quantity_after');
+            $table->decimal('unit_cost', 12, 2)->nullable();
+            $table->decimal('total_cost', 12, 2)->nullable();
             $table->string('reference_type', 100)->nullable();
             $table->unsignedBigInteger('reference_id')->nullable();
             $table->string('reason')->nullable();
@@ -52,6 +69,7 @@ return new class extends Migration
     {
         Schema::dropIfExists('stock_reservations');
         Schema::dropIfExists('stock_movements');
+        Schema::dropIfExists('stock_adjustment_batches');
         Schema::dropIfExists('inventories');
     }
 };

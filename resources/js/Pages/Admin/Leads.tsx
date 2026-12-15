@@ -349,31 +349,31 @@ export default function Leads({
                                                     <Button
                                                         type="button"
                                                         variant="outline"
-                                                        size="sm"
+                                                        size="icon"
                                                         onClick={() => setDetailLead(lead)}
                                                         title="View products customer was trying to order"
+                                                        aria-label="View lead details"
                                                     >
                                                         <Eye />
-                                                        Details
                                                     </Button>
-                                                    <a href={`tel:${lead.customer_phone}`}>
-                                                        <Button type="button" variant="outline" size="sm">
+                                                    <a href={`tel:${lead.customer_phone}`} aria-label={`Call ${lead.customer_phone}`}>
+                                                        <Button type="button" variant="outline" size="icon" title={`Call ${lead.customer_phone}`}>
                                                             <Phone className="text-primary" />
-                                                            Call
                                                         </Button>
                                                     </a>
                                                     <a
                                                         href={`https://wa.me/${waNumber}?text=${waText}`}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
+                                                        aria-label="Message on WhatsApp"
                                                     >
                                                         <Button
                                                             type="button"
-                                                            size="sm"
+                                                            size="icon"
+                                                            title="Message on WhatsApp"
                                                             className="bg-[#25D366] text-white hover:bg-[#1EBE5D]"
                                                         >
                                                             <MessageSquare />
-                                                            WA
                                                         </Button>
                                                     </a>
                                                 </div>

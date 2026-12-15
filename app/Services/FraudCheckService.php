@@ -157,7 +157,7 @@ class FraudCheckService
     {
         $orders = Order::query()
             ->select(['id', 'status'])
-            ->with('shipment:shipments.id,shipments.order_id,shipments.courier_name')
+            ->with('shipment')
             ->where('customer_phone', 'like', '%'.substr($phone, -10))
             ->get();
 

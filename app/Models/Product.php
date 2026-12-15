@@ -19,17 +19,26 @@ class Product extends Model
         'name',
         'slug',
         'sku',
+        'barcode',
+        'product_type',
         'short_description',
         'description',
         'specifications',
         'price',
         'sale_price',
+        'cost_price',
         'status',
         'is_featured',
         'is_trending',
+        'is_preorder',
+        'preorder_price',
+        'preorder_limit',
+        'preorder_release_date',
+        'preorder_note',
         'rating_avg',
         'reviews_count',
         'sales_count',
+        'views_count',
         'meta_title',
         'meta_description',
     ];
@@ -40,9 +49,17 @@ class Product extends Model
             'specifications' => 'array',
             'price' => 'decimal:2',
             'sale_price' => 'decimal:2',
+            'cost_price' => 'decimal:2',
+            'preorder_price' => 'decimal:2',
+            'preorder_limit' => 'integer',
+            'preorder_release_date' => 'date',
             'rating_avg' => 'decimal:2',
+            'reviews_count' => 'integer',
+            'sales_count' => 'integer',
+            'views_count' => 'integer',
             'is_featured' => 'boolean',
             'is_trending' => 'boolean',
+            'is_preorder' => 'boolean',
         ];
     }
 
@@ -96,6 +113,16 @@ class Product extends Model
         return $query->where('is_trending', true);
     }
 
+    public function scopePreorder(Builder $query): Builder
+    {
+        return $query->where('is_preorder', true);
+    }
+
+    public function scopeOfType(Builder $query, string $type): Builder
+    {
+        return $query->where('product_type', $type);
+    }
+
     public function scopeInStock(Builder $query): Builder
     {
         return $query->whereHas('inventories', function (Builder $q): void {
@@ -109,7 +136,8 @@ class Product extends Model
             return $query;
         }
 
-        $like = '%'.$term.'%';
+        $escaped = addcslashes($term, '%_\\');
+        $like = '%'.$escaped.'%';
 
         return $query->where(function (Builder $q) use ($like): void {
             $q->where('name', 'like', $like)
@@ -123,5 +151,20 @@ class Product extends Model
     public function getEffectivePriceAttribute(): float
     {
         return (float) ($this->sale_price !== null && (float) $this->sale_price > 0 ? $this->sale_price : $this->price);
+    }
+
+    public function getUnitProfitAttribute(): float
+    {
+        return round($this->effective_price - (float) $this->cost_price, 2);
+    }
+
+    public function getProfitMarginPercentAttribute(): float
+    {
+        $selling = $this->effective_price;
+        if ($selling <= 0) {
+            return 0.0;
+        }
+
+        return round((($selling - (float) $this->cost_price) / $selling) * 100, 2);
     }
 }

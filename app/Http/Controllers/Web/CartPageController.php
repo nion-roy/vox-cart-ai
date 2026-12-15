@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\ShippingMethod;
 use App\Services\CartService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -39,8 +40,26 @@ class CartPageController extends Controller
 
         abort_if($cart->items->isEmpty(), 404);
 
-        $shippingMethods = ShippingMethod::query()->active()->get(['id', 'name', 'code', 'charge', 'estimated_days']);
-        $addresses = $request->user()?->addresses()->get() ?? [];
+        $shippingMethods = Cache::remember(
+            'catalog.shipping_methods',
+            300,
+            fn () => ShippingMethod::query()->active()->get(['id', 'name', 'code', 'charge', 'estimated_days'])
+        );
+        if ($shippingMethods->isNotEmpty() && (float) $cart->shipping_charge <= 0) {
+            $cart = $this->cartService->updateShippingMethod($cart, $shippingMethods->first()->id, $request->user());
+        }
+
+        $addresses = $request->user()?->addresses()->get([
+            'id',
+            'user_id',
+            'label',
+            'recipient_name',
+            'phone',
+            'address_line_1',
+            'district',
+            'city',
+            'is_default_shipping',
+        ]) ?? [];
 
         return Inertia::render('Storefront/Checkout', [
             'cart' => (new CartResource($cart))->resolve(),
@@ -60,7 +79,11 @@ class CartPageController extends Controller
             abort_unless($guestToken && $order->guest_token === $guestToken, 403);
         }
 
-        $order->load(['items', 'addresses', 'shipment']);
+        $order->load([
+            'items:id,order_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+            'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+            'shipment',
+        ]);
 
         return Inertia::render('Storefront/ThankYou', [
             'order' => (new OrderResource($order))->resolve(),

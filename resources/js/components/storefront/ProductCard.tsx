@@ -4,10 +4,12 @@ import axios from 'axios';
 import { Eye, Heart, Loader2, ShoppingCart, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { FormModal } from '@/components/shared/FormModal';
 import { ProductPrice } from '@/components/storefront/ProductPrice';
+import { VariantSelector } from '@/components/storefront/VariantSelector';
 import { useToast } from '@/components/shared/ToastProvider';
 import { readWishlistIds, readWishlistItems, writeWishlist } from '@/lib/wishlist';
-import type { Product } from '@/types';
+import type { Product, ProductVariant } from '@/types';
 
 interface ProductCardProps {
     product: Product;
@@ -26,6 +28,8 @@ export function ProductCard({
     const [internalAdding, setInternalAdding] = useState(false);
     const [buyingNow, setBuyingNow] = useState(false);
     const [wishlisted, setWishlisted] = useState(false);
+    const [buyNowModalOpen, setBuyNowModalOpen] = useState(false);
+    const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
 
     useEffect(() => {
         setWishlisted(readWishlistIds().includes(product.id));
@@ -39,7 +43,14 @@ export function ProductCard({
 
     const adding = externalAdding || internalAdding;
     const inStock = product.available_stock > 0;
-    const hasOptions = Boolean(product.variants && product.variants.length > 0);
+    const variants: ProductVariant[] = product.variants ?? [];
+    const hasOptions = variants.length > 0;
+    const isVariableWithoutVariants = (product as Product & { product_type?: string }).product_type === 'variable' && !hasOptions;
+    const activeBuyNowVariant =
+        variants.find((v) => v.id === selectedVariantId) ??
+        variants.find((v) => v.available_stock > 0) ??
+        variants[0] ??
+        null;
     const discountPercent =
         product.sale_price && product.sale_price < product.price
             ? Math.round(((product.price - product.sale_price) / product.price) * 100)
@@ -78,21 +89,23 @@ export function ProductCard({
         );
     };
 
-    const handleQuickAddToCart = async (e: React.MouseEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!inStock || adding || buyingNow) return;
+    const openQuickViewModal = () => {
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('voxcart:quick-view', { detail: { product } }));
+        }
+    };
 
-        if (onAddToCart) {
-            onAddToCart(product);
-            return;
+    const executeCartAction = async (mode: 'cart' | 'buy_now', variantId: number | null) => {
+        if (mode === 'buy_now') {
+            setBuyingNow(true);
+        } else {
+            setInternalAdding(true);
         }
 
-        setInternalAdding(true);
         try {
             const res = await axios.post('/cart-api/items', {
                 product_id: product.id,
-                product_variant_id: product.variants?.[0]?.id ?? null,
+                product_variant_id: variantId,
                 quantity: 1,
             });
             const updatedCart = res.data?.data ?? res.data;
@@ -105,17 +118,51 @@ export function ProductCard({
                                 : { delta: 1 },
                     })
                 );
+            }
+
+            if (mode === 'buy_now') {
+                router.visit('/checkout');
+                return;
+            }
+
+            if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('voxcart:open-cart'));
             }
             toast('Added to cart', `${product.name} added to your cart.`, 'success');
         } catch (err: unknown) {
             const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not add item to cart.'
-                : 'Could not add item to cart.';
-            toast('Cart error', msg, 'error');
+                ? err.response?.data?.message ?? (mode === 'buy_now' ? 'Could not proceed to checkout.' : 'Could not add item to cart.')
+                : mode === 'buy_now'
+                  ? 'Could not proceed to checkout.'
+                  : 'Could not add item to cart.';
+            toast(mode === 'buy_now' ? 'Checkout error' : 'Cart error', msg, 'error');
         } finally {
             setInternalAdding(false);
+            setBuyingNow(false);
         }
+    };
+
+    const handleQuickAddToCart = async (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!inStock || adding || buyingNow) return;
+
+        if (hasOptions) {
+            openQuickViewModal();
+            return;
+        }
+
+        if (isVariableWithoutVariants) {
+            router.visit(`/products/${product.slug}`);
+            return;
+        }
+
+        if (onAddToCart) {
+            onAddToCart(product);
+            return;
+        }
+
+        await executeCartAction('cart', null);
     };
 
     const handleBuyNow = async (e: React.MouseEvent) => {
@@ -123,33 +170,19 @@ export function ProductCard({
         e.stopPropagation();
         if (!inStock || adding || buyingNow) return;
 
-        setBuyingNow(true);
-        try {
-            const res = await axios.post('/cart-api/items', {
-                product_id: product.id,
-                product_variant_id: product.variants?.[0]?.id ?? null,
-                quantity: 1,
-            });
-            const updatedCart = res.data?.data ?? res.data;
-            if (typeof window !== 'undefined') {
-                window.dispatchEvent(
-                    new CustomEvent('voxcart:cart-updated', {
-                        detail:
-                            typeof updatedCart?.items_count === 'number'
-                                ? { items_count: updatedCart.items_count }
-                                : { delta: 1 },
-                    })
-                );
-            }
-            router.visit('/checkout');
-        } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not proceed to checkout.'
-                : 'Could not proceed to checkout.';
-            toast('Checkout error', msg, 'error');
-        } finally {
-            setBuyingNow(false);
+        if (hasOptions) {
+            const firstAvailable = variants.find((v) => v.available_stock > 0) ?? variants[0] ?? null;
+            setSelectedVariantId(firstAvailable ? firstAvailable.id : null);
+            setBuyNowModalOpen(true);
+            return;
         }
+
+        if (isVariableWithoutVariants) {
+            router.visit(`/products/${product.slug}`);
+            return;
+        }
+
+        await executeCartAction('buy_now', null);
     };
 
     const handleQuickView = (e: React.MouseEvent) => {
@@ -341,6 +374,81 @@ export function ProductCard({
                     {buyingNow ? 'Redirecting...' : inStock ? 'Buy Now' : 'Out of Stock'}
                 </Button>
             </div>
+
+            {hasOptions && (
+                <FormModal
+                    open={buyNowModalOpen}
+                    onOpenChange={setBuyNowModalOpen}
+                    title="Select Variant for Checkout"
+                    maxWidthClass="max-w-md"
+                >
+                    <div className="space-y-4">
+                        <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 p-2.5">
+                            <img
+                                src={product.primary_image || '/images/product-placeholder.svg'}
+                                alt={product.name}
+                                className="h-14 w-14 shrink-0 rounded-md object-cover"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                                <Link
+                                    href={`/products/${product.slug}`}
+                                    onClick={() => setBuyNowModalOpen(false)}
+                                    className="block truncate text-sm font-semibold text-foreground hover:text-primary hover:underline"
+                                >
+                                    {product.name}
+                                </Link>
+                                <div className="flex items-center justify-between gap-2">
+                                    <ProductPrice
+                                        price={activeBuyNowVariant?.price ?? product.price}
+                                        salePrice={activeBuyNowVariant ? activeBuyNowVariant.sale_price : product.sale_price}
+                                        size="sm"
+                                    />
+                                    {activeBuyNowVariant && (
+                                        <span className="text-xs text-muted-foreground">
+                                            {activeBuyNowVariant.available_stock > 0
+                                                ? `${activeBuyNowVariant.available_stock} in stock`
+                                                : 'Out of stock'}
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        <VariantSelector
+                            variants={variants}
+                            selectedVariant={activeBuyNowVariant}
+                            onSelectVariant={(variant) => setSelectedVariantId(variant.id)}
+                        />
+
+                        <div className="flex items-center justify-end gap-2 border-t pt-3">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setBuyNowModalOpen(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="button"
+                                disabled={!activeBuyNowVariant || activeBuyNowVariant.available_stock <= 0 || buyingNow}
+                                loading={buyingNow}
+                                className={
+                                    activeBuyNowVariant && activeBuyNowVariant.available_stock > 0 && !buyingNow
+                                        ? 'animate-buy-now-jump'
+                                        : ''
+                                }
+                                onClick={async () => {
+                                    await executeCartAction('buy_now', activeBuyNowVariant?.id ?? null);
+                                    setBuyNowModalOpen(false);
+                                }}
+                            >
+                                <Zap />
+                                Proceed to Checkout
+                            </Button>
+                        </div>
+                    </div>
+                </FormModal>
+            )}
         </div>
     );
 }

@@ -38,6 +38,7 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
+    const [isInsideDialog, setIsInsideDialog] = useState(false);
     const [coords, setCoords] = useState<{ top: number; left: number; width: number; openUpward: boolean }>({
         top: 0,
         left: 0,
@@ -95,6 +96,7 @@ export function SearchableSelect({
     useEffect(() => {
         if (open) {
             setQuery('');
+            setIsInsideDialog(Boolean(containerRef.current?.closest('[role="dialog"]')));
             updatePosition();
             setTimeout(() => searchInputRef.current?.focus(), 20);
             window.addEventListener('scroll', updatePosition, true);
@@ -105,6 +107,77 @@ export function SearchableSelect({
             };
         }
     }, [open, updatePosition]);
+
+    const dropdownContent = (
+        <div
+            ref={dropdownRef}
+            data-searchable-select-dropdown="true"
+            style={
+                isInsideDialog
+                    ? undefined
+                    : {
+                          position: 'fixed',
+                          top: coords.top,
+                          left: coords.left,
+                          width: coords.width,
+                          transform: coords.openUpward ? 'translateY(-100%)' : undefined,
+                          zIndex: 9999,
+                      }
+            }
+            className={cn(
+                'pointer-events-auto overflow-hidden rounded-xl border border-border bg-card shadow-xl',
+                isInsideDialog &&
+                    (coords.openUpward
+                        ? 'absolute bottom-full left-0 z-50 mb-1.5 w-full min-w-[180px]'
+                        : 'absolute left-0 top-full z-50 mt-1.5 w-full min-w-[180px]')
+            )}
+        >
+            <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={searchPlaceholder}
+                    className="w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-xs"
+                />
+            </div>
+            <div className="max-h-56 overflow-y-auto p-1">
+                {filteredOptions.length === 0 ? (
+                    <p className="px-3 py-4 text-center text-xs text-muted-foreground">{emptyText}</p>
+                ) : (
+                    filteredOptions.map((opt) => {
+                        const isSelected = opt.value === value;
+                        return (
+                            <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                    onChange(opt.value);
+                                    setOpen(false);
+                                }}
+                                className={cn(
+                                    'flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent',
+                                    isSelected && 'bg-primary/5 font-medium text-primary'
+                                )}
+                            >
+                                <div className="min-w-0">
+                                    <p className="truncate">{opt.label}</p>
+                                    {opt.description && (
+                                        <p className="truncate text-[11px] text-muted-foreground">
+                                            {opt.description}
+                                        </p>
+                                    )}
+                                </div>
+                                {isSelected && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                            </button>
+                        );
+                    })
+                )}
+            </div>
+        </div>
+    );
 
     return (
         <div ref={containerRef} className={cn('relative w-full', className)}>
@@ -141,67 +214,9 @@ export function SearchableSelect({
             </button>
 
             {open &&
-                typeof document !== 'undefined' &&
-                createPortal(
-                    <div
-                        ref={dropdownRef}
-                        style={{
-                            position: 'fixed',
-                            top: coords.top,
-                            left: coords.left,
-                            width: coords.width,
-                            transform: coords.openUpward ? 'translateY(-100%)' : undefined,
-                            zIndex: 9999,
-                        }}
-                        className="overflow-hidden rounded-xl border border-border bg-card shadow-xl"
-                    >
-                        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-                            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                            <input
-                                ref={searchInputRef}
-                                type="text"
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                placeholder={searchPlaceholder}
-                                className="w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-xs"
-                            />
-                        </div>
-                        <div className="max-h-56 overflow-y-auto p-1">
-                            {filteredOptions.length === 0 ? (
-                                <p className="px-3 py-4 text-center text-xs text-muted-foreground">{emptyText}</p>
-                            ) : (
-                                filteredOptions.map((opt) => {
-                                    const isSelected = opt.value === value;
-                                    return (
-                                        <button
-                                            key={opt.value}
-                                            type="button"
-                                            onClick={() => {
-                                                onChange(opt.value);
-                                                setOpen(false);
-                                            }}
-                                            className={cn(
-                                                'flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent',
-                                                isSelected && 'bg-primary/5 font-medium text-primary'
-                                            )}
-                                        >
-                                            <div className="min-w-0">
-                                                <p className="truncate">{opt.label}</p>
-                                                {opt.description && (
-                                                    <p className="truncate text-[11px] text-muted-foreground">
-                                                        {opt.description}
-                                                    </p>
-                                                )}
-                                            </div>
-                                            {isSelected && <Check className="h-4 w-4 shrink-0 text-primary" />}
-                                        </button>
-                                    );
-                                })
-                            )}
-                        </div>
-                    </div>,
-                    document.body
-                )}
+                (isInsideDialog
+                    ? dropdownContent
+                    : typeof document !== 'undefined' && createPortal(dropdownContent, document.body))}
         </div>
     );
 }

@@ -5,9 +5,14 @@ namespace App\Services\AI;
 use App\Models\AiActionConfirmation;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
+use App\Models\Brand;
+use App\Models\Category;
 use App\Models\Product;
+use App\Models\ShippingMethod;
+use App\Models\ShippingZone;
 use App\Models\User;
 use App\Services\AI\Contracts\AiProviderInterface;
+use Illuminate\Support\Facades\Cache;
 
 class VoiceAssistantService
 {
@@ -17,6 +22,7 @@ class VoiceAssistantService
         private readonly ActionDispatcher $dispatcher,
         private readonly ConfirmationService $confirmationService,
         private readonly AiMemoryService $memoryService,
+        private readonly VoiceSecurityGuard $securityGuard,
     ) {}
 
     public function resolveConversation(?User $user, ?string $guestToken, string $language = 'en-US'): AiConversation
@@ -59,6 +65,33 @@ class VoiceAssistantService
         }
 
         $conversation = $this->resolveConversation($user, $guestToken, $language);
+
+        $securityCheck = $this->securityGuard->inspectInput($message, $language, $user?->id);
+        if ($securityCheck['blocked']) {
+            $blockedReply = (string) $securityCheck['reply'];
+            $assistantMsg = AiMessage::query()->create([
+                'ai_conversation_id' => $conversation->id,
+                'role' => 'assistant',
+                'content' => $blockedReply,
+                'language' => $language,
+                'intent' => 'clarify_request',
+                'structured_payload' => [
+                    'status' => 'blocked',
+                    'reason' => $securityCheck['reason'],
+                ],
+            ]);
+
+            return [
+                'conversation_id' => $conversation->id,
+                'message_id' => $assistantMsg->id,
+                'intent' => 'clarify_request',
+                'language' => $language,
+                'status' => 'blocked',
+                'reply' => $blockedReply,
+                'confirmation' => null,
+                'data' => [],
+            ];
+        }
 
         if ($pagePath && preg_match('#^/products/([^/?\#]+)#', $pagePath, $pathMatch) === 1) {
             $viewedProduct = Product::query()
@@ -181,9 +214,90 @@ class VoiceAssistantService
                 ->all();
 
             $contextForAi = $state;
+            $contextForAi['store_catalog'] = Cache::remember('ai.store_catalog_context', 300, fn () => [
+                'store' => [
+                    'name' => config('app.name', 'VoxCart AI'),
+                    'currency' => config('voxcart.currency', 'BDT'),
+                    'currency_symbol' => config('voxcart.currency_symbol', '৳'),
+                    'support_phone' => config('voxcart.support_phone'),
+                    'support_whatsapp' => config('voxcart.support_whatsapp'),
+                    'support_messenger' => config('voxcart.support_messenger'),
+                ],
+                'categories' => Category::query()->active()->select(['slug', 'name'])->orderBy('sort_order')->get()->toArray(),
+                'brands' => Brand::query()->active()->select(['slug', 'name'])->orderBy('name')->get()->toArray(),
+                'products_catalog' => Product::query()
+                    ->active()
+                    ->select(['id', 'category_id', 'brand_id', 'name', 'price', 'sale_price', 'is_featured'])
+                    ->with([
+                        'category:id,name',
+                        'brand:id,name',
+                        'inventories:id,product_id,quantity,reserved_quantity',
+                    ])
+                    ->orderByDesc('is_featured')
+                    ->orderByDesc('sales_count')
+                    ->limit(60)
+                    ->get()
+                    ->map(fn (Product $p) => [
+                        'name' => $p->name,
+                        'category' => $p->category?->name,
+                        'brand' => $p->brand?->name,
+                        'price' => (float) $p->effective_price,
+                        'original_price' => (float) $p->price,
+                        'in_stock' => $p->inventories->sum(fn ($inv) => max(0, (int) $inv->quantity - (int) $inv->reserved_quantity)) > 0,
+                    ])
+                    ->all(),
+                'shipping_zones' => ShippingZone::query()
+                    ->where('is_active', true)
+                    ->get(['name', 'cities'])
+                    ->toArray(),
+                'shipping_methods' => ShippingMethod::query()
+                    ->active()
+                    ->get(['name', 'charge', 'estimated_days'])
+                    ->map(fn ($m) => [
+                        'name' => $m->name,
+                        'charge' => (float) $m->charge,
+                        'estimated_days' => $m->estimated_days,
+                    ])->all(),
+                'payment_methods' => ['Cash on Delivery (COD)', 'bKash', 'SSLCommerz'],
+                'pages' => [
+                    'Home' => '/',
+                    'Shop / Products' => '/products',
+                    'Cart' => '/cart',
+                    'Checkout' => '/checkout',
+                    'My Orders' => '/orders',
+                    'About Us' => '/about',
+                    'Contact Us' => '/contact',
+                    'Blog' => '/blog',
+                ],
+            ]);
             $memoryNotes = $this->memoryService->getRecentMemoryForConversation($conversation, 6);
             if ($memoryNotes !== []) {
                 $contextForAi['memory_notes'] = $memoryNotes;
+            }
+
+            $contextProductIds = array_values(array_unique(array_filter(array_merge(
+                is_array($state['last_product_ids'] ?? null) ? $state['last_product_ids'] : [],
+                ! empty($state['last_focused_product_id']) ? [(int) $state['last_focused_product_id']] : []
+            ))));
+            if ($contextProductIds !== []) {
+                $contextForAi['suggested_products'] = Product::query()
+                    ->select(['id', 'name', 'slug', 'price', 'sale_price', 'short_description', 'specifications'])
+                    ->with('variants:id,product_id,name,price,sale_price')
+                    ->whereIn('id', array_slice($contextProductIds, 0, 6))
+                    ->get()
+                    ->map(fn (Product $p) => [
+                        'id' => $p->id,
+                        'name' => $p->name,
+                        'price' => (float) $p->effective_price,
+                        'short_description' => $p->short_description,
+                        'specifications' => $p->specifications,
+                        'variants' => $p->variants->map(fn ($v) => [
+                            'name' => $v->name,
+                            'price' => (float) $v->effective_price,
+                        ])->values()->all(),
+                    ])
+                    ->values()
+                    ->all();
             }
 
             $rawIntent = $this->provider->extractIntent(
@@ -198,17 +312,34 @@ class VoiceAssistantService
             if (
                 $validated['intent'] === 'search_products'
                 && (
-                    preg_match('/\b(purchase|i will buy|want to buy|buy this|order this|kinte chai|order korbo)\b/iu', $message) === 1
+                    preg_match('/\b(purchase|i will buy|want to buy|buy this|order this|order now|kinte chai|order korbo|order korte chai|order koro|order dao|kinbo|nibo)\b/iu', $message) === 1
                     || str_contains($lowerMsg, 'কিনব')
                     || str_contains($lowerMsg, 'কিনতে চাই')
                     || str_contains($lowerMsg, 'অর্ডার করব')
+                    || str_contains($lowerMsg, 'অর্ডার করতে চাই')
+                    || str_contains($lowerMsg, 'অর্ডার দাও')
+                    || str_contains($lowerMsg, 'পার্সেস')
+                    || str_contains($lowerMsg, 'পারচেজ')
                 )
             ) {
                 $validated['intent'] = 'start_checkout';
-                $validated['parameters'] = ['reference' => $validated['parameters']['reference'] ?? 'current'];
+                $validated['parameters'] = array_filter([
+                    'reference' => $validated['parameters']['reference'] ?? 'current',
+                    'query' => $validated['parameters']['query'] ?? null,
+                    'quantity' => $validated['parameters']['quantity'] ?? null,
+                ], fn ($v) => $v !== null);
             }
         }
         $execution = $this->dispatcher->dispatch($conversation, $validated, $user, $guestToken);
+
+        $isBanglaReply = str_starts_with((string) $validated['language'], 'bn');
+        $hasProductContext = ! empty($state['last_product_ids']) || ! empty($state['last_focused_product_id']);
+        if ($validated['intent'] === 'ask_general_question' && ! $this->securityGuard->isStoreRelatedQuery($message, $hasProductContext)) {
+            $execution['reply'] = $this->securityGuard->offTopicRefusal($isBanglaReply);
+            $execution['data'] = [];
+        }
+        $execution['reply'] = $this->securityGuard->sanitizeOutput((string) ($execution['reply'] ?? ''), $isBanglaReply);
+
         $this->memoryService->recordAction($conversation, $message, $validated, $execution);
 
         $assistantMsg = AiMessage::query()->create([
@@ -234,6 +365,15 @@ class VoiceAssistantService
             'confirmation' => $execution['confirmation'] ?? null,
             'data' => $execution['data'] ?? [],
         ];
+    }
+
+    public function transcribeAudio(string $audioBytes, string $mimeType): string
+    {
+        if ($audioBytes === '' || ! method_exists($this->provider, 'transcribeAudio')) {
+            return '';
+        }
+
+        return $this->provider->transcribeAudio($audioBytes, $mimeType);
     }
 
     /**

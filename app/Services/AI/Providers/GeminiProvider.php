@@ -129,7 +129,28 @@ class GeminiProvider extends OpenAiCompatibleProvider
                 }
             }
 
-            $decoded['language'] = $detectedLanguage;
+            if (in_array($decoded['intent'] ?? '', ['search_products', 'recommend_products'], true)) {
+                $geminiParams = is_array($decoded['parameters'] ?? null) ? $decoded['parameters'] : [];
+                if (empty($geminiParams['max_price'])) {
+                    $detectedMaxPrice = $this->extractMaxPriceFromText($message);
+                    if ($detectedMaxPrice !== null) {
+                        $geminiParams['max_price'] = $detectedMaxPrice;
+                    }
+                }
+                if (empty($geminiParams['category'])) {
+                    $detectedCategory = $this->detectCategorySlugFromText($message);
+                    if ($detectedCategory !== null) {
+                        $geminiParams['category'] = $detectedCategory;
+                    }
+                }
+                $decoded['parameters'] = $geminiParams;
+            }
+
+            if ($detectedLanguage !== 'auto') {
+                $decoded['language'] = $detectedLanguage;
+            } elseif (empty($decoded['language'])) {
+                $decoded['language'] = 'en-US';
+            }
 
             return $decoded;
         } catch (Throwable $e) {
@@ -145,5 +166,61 @@ class GeminiProvider extends OpenAiCompatibleProvider
 
             return $this->deterministicFallback($message, $language);
         }
+    }
+
+    public function transcribeAudio(string $audioBytes, string $mimeType): string
+    {
+        $apiKey = (string) config('ai.api_key');
+        if (! $apiKey || $audioBytes === '') {
+            return '';
+        }
+
+        $model = (string) config('ai.model', 'gemini-2.5-flash');
+        $modelsToTry = array_values(array_unique([$model, 'gemini-2.5-flash-lite', 'gemini-2.0-flash']));
+        $cleanMime = explode(';', $mimeType)[0] ?: 'audio/webm';
+
+        $payload = [
+            'contents' => [
+                [
+                    'role' => 'user',
+                    'parts' => [
+                        [
+                            'text' => 'Transcribe the exact spoken words in this audio into text using the exact native script of the language spoken (English in Latin script, Bangla in বাংলা script, Hindi in देवनागरी script, Arabic in العربية script, Urdu in اردو script, Russian in Кириллица script, etc.). Do NOT translate or transliterate into another script. If the audio is silent or unintelligible, return an empty string. Return ONLY the transcribed text, nothing else.',
+                        ],
+                        [
+                            'inlineData' => [
+                                'mimeType' => $cleanMime,
+                                'data' => base64_encode($audioBytes),
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'generationConfig' => [
+                'temperature' => 0.0,
+                'maxOutputTokens' => 256,
+            ],
+        ];
+
+        foreach ($modelsToTry as $candidateModel) {
+            try {
+                $response = Http::withHeaders([
+                    'x-goog-api-key' => $apiKey,
+                    'Content-Type' => 'application/json',
+                ])
+                    ->timeout((int) config('ai.timeout', 20))
+                    ->post("https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent", $payload);
+
+                if ($response->successful()) {
+                    $text = $response->json('candidates.0.content.parts.0.text');
+
+                    return is_string($text) ? trim($text) : '';
+                }
+            } catch (Throwable) {
+                continue;
+            }
+        }
+
+        return '';
     }
 }

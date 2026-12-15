@@ -12,11 +12,15 @@ class ProductVariant extends Model
     protected $fillable = [
         'product_id',
         'sku',
+        'barcode',
         'name',
         'price',
         'sale_price',
+        'cost_price',
         'attributes',
         'is_active',
+        'is_preorder',
+        'preorder_limit',
     ];
 
     protected function casts(): array
@@ -24,8 +28,11 @@ class ProductVariant extends Model
         return [
             'price' => 'decimal:2',
             'sale_price' => 'decimal:2',
+            'cost_price' => 'decimal:2',
             'attributes' => 'array',
             'is_active' => 'boolean',
+            'is_preorder' => 'boolean',
+            'preorder_limit' => 'integer',
         ];
     }
 
@@ -47,5 +54,10 @@ class ProductVariant extends Model
     public function getEffectivePriceAttribute(): float
     {
         return (float) ($this->sale_price !== null && (float) $this->sale_price > 0 ? $this->sale_price : $this->price);
+    }
+
+    public function getUnitProfitAttribute(): float
+    {
+        return round($this->effective_price - (float) $this->cost_price, 2);
     }
 }

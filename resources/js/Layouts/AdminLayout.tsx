@@ -18,20 +18,29 @@ import {
     LogOut,
     Store,
     ChevronDown,
+    ChevronRight,
     Menu,
     X,
     Bell,
     UserPlus,
     CheckCheck,
     History,
+    SlidersHorizontal,
     type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
 import type { PageProps } from '@/types';
+
+export interface BreadcrumbItem {
+    label: string;
+    href?: string;
+}
 
 interface AdminLayoutProps {
     title: string;
     subtitle?: string;
+    breadcrumbs?: BreadcrumbItem[];
     headerActions?: React.ReactNode;
     children: React.ReactNode;
 }
@@ -60,8 +69,17 @@ const navItems: NavItem[] = [
             { label: 'Products', href: '/admin/products', icon: Package },
             { label: 'Categories', href: '/admin/categories', icon: FolderTree },
             { label: 'Brands', href: '/admin/brands', icon: Tag },
-            { label: 'Inventory', href: '/admin/inventory', icon: Boxes },
+            { label: 'Attributes', href: '/admin/attributes', icon: SlidersHorizontal },
             { label: 'Reviews', href: '/admin/reviews', icon: Star },
+        ],
+    },
+    {
+        id: 'stock',
+        label: 'Stock',
+        icon: Boxes,
+        children: [
+            { label: 'Management', href: '/admin/inventory', icon: Boxes },
+            { label: 'Adjustments', href: '/admin/stock-adjustments', icon: SlidersHorizontal },
         ],
     },
     {
@@ -82,10 +100,32 @@ const navItems: NavItem[] = [
     { id: 'settings', label: 'Settings', href: '/admin/settings', icon: Settings },
 ];
 
-export function AdminLayout({ title, subtitle, headerActions, children }: AdminLayoutProps) {
+export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, children }: AdminLayoutProps) {
     const { url, props } = usePage<PageProps>();
     const { auth, app } = props;
     const currentPath = url.split('?')[0];
+
+    const resolvedBreadcrumbs: BreadcrumbItem[] = breadcrumbs ?? (() => {
+        const items: BreadcrumbItem[] = [{ label: 'Dashboard', href: '/admin' }];
+        const matchedGroup = navItems.find((item) =>
+            item.children?.some((child) =>
+                currentPath === child.href || currentPath.startsWith(`${child.href}/`)
+            )
+        );
+        if (matchedGroup) {
+            items.push({ label: matchedGroup.label });
+            const matchedChild = matchedGroup.children?.find(
+                (child) => currentPath === child.href || currentPath.startsWith(`${child.href}/`)
+            );
+            if (matchedChild && currentPath !== matchedChild.href) {
+                items.push({ label: matchedChild.label, href: matchedChild.href });
+            }
+        }
+        if (currentPath !== '/admin') {
+            items.push({ label: title });
+        }
+        return items;
+    })();
 
     const isRouteActive = (href: string) =>
         href === '/admin' ? currentPath === '/admin' : currentPath === href || currentPath.startsWith(`${href}/`);
@@ -95,6 +135,7 @@ export function AdminLayout({ title, subtitle, headerActions, children }: AdminL
 
     const [openGroup, setOpenGroup] = useState<string | null>(activeParentId);
     const [mobileOpen, setMobileOpen] = useState(false);
+    useLockBodyScroll(mobileOpen);
 
     const [notifOpen, setNotifOpen] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
@@ -334,14 +375,14 @@ export function AdminLayout({ title, subtitle, headerActions, children }: AdminL
             </div>
 
             <div className="flex min-h-screen flex-col lg:pl-64 print:min-h-0 print:pl-0">
-                <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 print:hidden">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                            <h1 className="text-lg font-bold text-slate-800 sm:text-xl">{title}</h1>
-                            {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
+                <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 print:hidden">
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                            <span className="font-semibold text-slate-800">{app.name}</span>
+                            <span>/</span>
+                            <span>Admin Panel</span>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
-                            {headerActions}
 
                             {/* Real-time Notification Bell */}
                             <div ref={notifRef} className="relative">
@@ -425,15 +466,38 @@ export function AdminLayout({ title, subtitle, headerActions, children }: AdminL
                                 )}
                             </div>
 
-                            {!headerActions && (
-                                <span className="hidden text-xs font-medium text-slate-500 sm:inline">
-                                    {auth.user?.email || auth.user?.phone}
-                                </span>
-                            )}
+                            <span className="hidden text-xs font-medium text-slate-500 sm:inline">
+                                {auth.user?.email || auth.user?.phone}
+                            </span>
                         </div>
                     </div>
                 </header>
-                <main className="flex-1 p-4 sm:p-6 print:p-0">{children}</main>
+                <main className="flex-1 p-4 sm:p-6 print:p-0">
+                    <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between print:hidden">
+                        <div>
+                            <nav aria-label="Breadcrumb" className="mb-1 flex flex-wrap items-center gap-1 text-xs text-slate-500">
+                                {resolvedBreadcrumbs.map((crumb, idx) => (
+                                    <React.Fragment key={`${crumb.label}-${idx}`}>
+                                        {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
+                                        {crumb.href && idx < resolvedBreadcrumbs.length - 1 ? (
+                                            <Link href={crumb.href} className="hover:text-primary">
+                                                {crumb.label}
+                                            </Link>
+                                        ) : (
+                                            <span className={idx === resolvedBreadcrumbs.length - 1 ? 'font-medium text-slate-700' : ''}>
+                                                {crumb.label}
+                                            </span>
+                                        )}
+                                    </React.Fragment>
+                                ))}
+                            </nav>
+                            <h1 className="text-lg font-bold text-slate-900 sm:text-xl">{title}</h1>
+                            {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
+                        </div>
+                        {headerActions && <div className="flex shrink-0 items-center gap-2">{headerActions}</div>}
+                    </div>
+                    {children}
+                </main>
             </div>
         </div>
     );

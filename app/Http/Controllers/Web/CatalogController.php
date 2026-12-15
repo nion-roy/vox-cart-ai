@@ -12,6 +12,7 @@ use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\ProductReview;
 use App\Services\CatalogService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,10 +26,22 @@ class CatalogController extends Controller
         private readonly CatalogService $catalogService,
     ) {}
 
-    public function index(ProductSearchRequest $request): Response
+    public function index(ProductSearchRequest $request): Response|JsonResponse
     {
         $filters = $request->validated();
-        $products = $this->catalogService->search($filters, (int) ($filters['per_page'] ?? 28));
+
+        if ($request->boolean('load_more') && $request->wantsJson()) {
+            $slice = $this->catalogService->searchSlice($filters, (int) ($filters['offset'] ?? 0), 5);
+
+            return response()->json([
+                'data' => ProductResource::collection($slice['items'])->resolve(),
+                'meta' => [
+                    'total' => $slice['total'],
+                ],
+            ]);
+        }
+
+        $products = $this->catalogService->search($filters, (int) ($filters['per_page'] ?? 24));
 
         return Inertia::render('Storefront/Catalog', [
             'products' => ProductResource::collection($products),
@@ -43,11 +56,14 @@ class CatalogController extends Controller
         $product = $this->catalogService->getProductBySlug($slug);
         abort_if($product === null, 404);
 
+        Product::query()->where('id', $product->id)->increment('views_count');
+        $product->views_count = (int) ($product->views_count ?? 0) + 1;
+
         $product->loadMissing([
             'reviews' => fn ($q) => $q->where('is_approved', true)->latest('id')->limit(15)->with('user:id,name'),
         ]);
 
-        $related = $this->catalogService->getRelated($product, 4);
+        $related = $this->catalogService->getRelated($product, 12);
 
         $forwardedProto = request()->header('X-Forwarded-Proto');
         $scheme = $forwardedProto ? explode(',', $forwardedProto)[0] : request()->getScheme();
@@ -60,12 +76,18 @@ class CatalogController extends Controller
             ?? $product->images->first();
         $rawImage = $primaryMedia?->url ?? $product->primary_image ?? 'images/product-placeholder.svg';
 
-        if (Str::startsWith($rawImage, ['http://localhost', 'https://localhost', 'http://127.0.0.1', 'https://127.0.0.1'])) {
-            $parsedPath = parse_url($rawImage, PHP_URL_PATH) ?: '';
-            $parsedQuery = parse_url($rawImage, PHP_URL_QUERY);
-            $absoluteImage = $origin.'/'.ltrim($parsedPath, '/').($parsedQuery ? '?'.$parsedQuery : '');
-        } elseif (Str::startsWith($rawImage, ['http://', 'https://'])) {
-            $absoluteImage = $rawImage;
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+        $requestHost = request()->getHost();
+        $parsedImageHost = parse_url($rawImage, PHP_URL_HOST);
+
+        if (Str::startsWith($rawImage, ['http://', 'https://'])) {
+            if ($parsedImageHost !== null && in_array($parsedImageHost, array_filter([$appHost, $requestHost]), true)) {
+                $parsedPath = parse_url($rawImage, PHP_URL_PATH) ?: '';
+                $parsedQuery = parse_url($rawImage, PHP_URL_QUERY);
+                $absoluteImage = $origin.'/'.ltrim($parsedPath, '/').($parsedQuery ? '?'.$parsedQuery : '');
+            } else {
+                $absoluteImage = $rawImage;
+            }
         } else {
             $absoluteImage = $origin.'/'.ltrim($rawImage, '/');
         }
@@ -127,5 +149,14 @@ class CatalogController extends Controller
         });
 
         return back()->with('success', 'Thank you! Your review has been submitted and is pending approval.');
+    }
+
+    public function recordView(Product $product): JsonResponse
+    {
+        Product::query()->where('id', $product->id)->increment('views_count');
+
+        return response()->json([
+            'views_count' => (int) ($product->views_count ?? 0) + 1,
+        ]);
     }
 }

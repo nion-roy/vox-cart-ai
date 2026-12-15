@@ -98,6 +98,7 @@ export interface Product {
     is_featured: boolean;
     rating_avg: number;
     reviews_count: number;
+    views_count?: number;
     available_stock: number;
     category?: CategorySummary | null;
     brand?: BrandSummary | null;
@@ -115,6 +116,7 @@ export interface CartItem {
     name: string;
     slug: string;
     variant_name: string | null;
+    variant_attributes?: Record<string, string> | null;
     image_url: string | null;
     unit_price: number;
     quantity: number;

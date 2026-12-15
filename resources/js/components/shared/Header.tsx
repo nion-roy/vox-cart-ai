@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, usePage, router } from '@inertiajs/react';
 import {
     Mic,
@@ -35,6 +35,7 @@ export function Header({ onOpenVoice, onOpenCart, cartCount = 0 }: HeaderProps) 
     const [searchQuery, setSearchQuery] = useState('');
     const [wishlistCount, setWishlistCount] = useState(0);
     const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const moreMenuRef = useRef<HTMLDivElement | null>(null);
     const [authModalOpen, setAuthModalOpen] = useState(false);
     const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
 
@@ -81,6 +82,17 @@ export function Header({ onOpenVoice, onOpenCart, cartCount = 0 }: HeaderProps) 
         window.addEventListener('voxcart:open-auth', onOpenAuth);
         return () => window.removeEventListener('voxcart:open-auth', onOpenAuth);
     }, []);
+
+    useEffect(() => {
+        if (!moreMenuOpen) return;
+        const handleClickOutside = (event: MouseEvent) => {
+            if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+                setMoreMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [moreMenuOpen]);
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
@@ -162,14 +174,10 @@ export function Header({ onOpenVoice, onOpenCart, cartCount = 0 }: HeaderProps) 
 
                     {auth.user ? (
                         <Link
-                            href={auth.user.is_admin ? '/admin' : '/orders'}
+                            href="/orders"
                             className="flex flex-col items-center gap-0.5 text-[11px] font-medium text-zinc-700 transition-colors hover:text-primary"
                         >
-                            {auth.user.is_admin ? (
-                                <LayoutDashboard className="h-5 w-5 stroke-[1.75]" />
-                            ) : (
-                                <User className="h-5 w-5 stroke-[1.75]" />
-                            )}
+                            <User className="h-5 w-5 stroke-[1.75]" />
                             <span className="max-w-[72px] truncate">{auth.user.name}</span>
                         </Link>
                     ) : (
@@ -221,7 +229,7 @@ export function Header({ onOpenVoice, onOpenCart, cartCount = 0 }: HeaderProps) 
                         <span>Cart</span>
                     </button>
 
-                    <div className="relative">
+                    <div ref={moreMenuRef} className="relative">
                         <button
                             type="button"
                             onClick={() => setMoreMenuOpen((v) => !v)}

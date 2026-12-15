@@ -21,9 +21,9 @@ class CatalogService
     {
         return [
             'featuredCategories' => Cache::remember('catalog.featured_categories', 300, fn () => $this->catalog->getActiveCategories(true)),
-            'featuredProducts' => $this->catalog->getFeaturedProducts(8),
-            'trendingProducts' => $this->catalog->getTrendingProducts(8),
-            'newArrivals' => $this->catalog->getNewArrivals(8),
+            'featuredProducts' => Cache::remember('catalog.featured_products', 300, fn () => $this->catalog->getFeaturedProducts(8)),
+            'trendingProducts' => Cache::remember('catalog.trending_products', 300, fn () => $this->catalog->getTrendingProducts(8)),
+            'newArrivals' => Cache::remember('catalog.new_arrivals', 300, fn () => $this->catalog->getNewArrivals(8)),
         ];
     }
 
@@ -33,6 +33,15 @@ class CatalogService
     public function search(array $filters, int $perPage = 16): LengthAwarePaginator
     {
         return $this->catalog->searchProducts($filters, $perPage);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array{items: Collection<int, Product>, total: int}
+     */
+    public function searchSlice(array $filters, int $offset, int $limit = 5): array
+    {
+        return $this->catalog->searchProductsSlice($filters, $offset, $limit);
     }
 
     public function getCategories(): Collection
@@ -57,13 +66,27 @@ class CatalogService
 
     public function getRelated(Product $product, int $limit = 4): Collection
     {
-        return $this->catalog->getRelatedProducts($product, $limit);
+        return Cache::remember(
+            "catalog.related.{$product->id}.{$limit}",
+            300,
+            fn () => $this->catalog->getRelatedProducts($product, $limit)
+        );
     }
 
     public function clearCatalogCache(): void
     {
         Cache::forget('catalog.featured_categories');
+        Cache::forget('catalog.featured_products');
+        Cache::forget('catalog.trending_products');
+        Cache::forget('catalog.new_arrivals');
         Cache::forget('catalog.categories');
         Cache::forget('catalog.brands');
+        Cache::forget('catalog.nav_categories');
+        Cache::forget('catalog.nav_brands');
+        Cache::forget('admin.product_filter_categories');
+        Cache::forget('admin.product_filter_brands');
+        Cache::forget('ai.store_catalog_context');
+        Cache::forget('ai.active_categories_map');
+        Cache::forget('ai.active_brands_list');
     }
 }

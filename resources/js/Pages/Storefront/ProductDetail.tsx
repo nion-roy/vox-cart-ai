@@ -5,14 +5,21 @@ import {
     ShoppingCart,
     Check,
     ArrowLeft,
+    ChevronLeft,
+    ChevronRight,
+    Eye,
     Zap,
     MessageCircle,
     Phone,
     MessageSquare,
     Play,
+    RotateCcw,
     Share2,
     Star,
     ShieldCheck,
+    X,
+    ZoomIn,
+    ZoomOut,
 } from 'lucide-react';
 import { AppLayout } from '@/Layouts/AppLayout';
 import { Button } from '@/components/ui/button';
@@ -21,9 +28,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { ProductPrice } from '@/components/storefront/ProductPrice';
 import { ProductRating } from '@/components/storefront/ProductRating';
-import { ProductGrid } from '@/components/storefront/ProductGrid';
+import { ProductCarousel } from '@/components/storefront/ProductCarousel';
+import { VariantSelector } from '@/components/storefront/VariantSelector';
 import { Breadcrumb } from '@/components/shared/Breadcrumb';
 import { useToast } from '@/components/shared/ToastProvider';
+import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
+import { sanitizeHtml } from '@/lib/utils';
 import type { PageProps, Product, ProductImage, ProductVariant } from '@/types';
 
 function isVideoMedia(item: ProductImage): boolean {
@@ -66,10 +76,16 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
               ? [{ id: 0, url: product.primary_image, media_type: 'image', alt_text: product.name, is_primary: true }]
               : [];
     const [activeMediaIndex, setActiveMediaIndex] = useState(0);
+    const [galleryPaused, setGalleryPaused] = useState(false);
+    const [zoomModalOpen, setZoomModalOpen] = useState(false);
+    const [zoomLevel, setZoomLevel] = useState(1);
+    useLockBodyScroll(zoomModalOpen);
     const activeMedia = galleryMedia[activeMediaIndex] ?? galleryMedia[0] ?? null;
 
     const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(
-        product.variants && product.variants.length > 0 ? product.variants[0] : null
+        product.variants && product.variants.length > 0
+            ? (product.variants.find((v) => v.available_stock > 0) ?? product.variants[0])
+            : null
     );
     const [quantity, setQuantity] = useState(1);
     const [adding, setAdding] = useState(false);
@@ -105,6 +121,25 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
             window.dispatchEvent(new CustomEvent('voxcart:sticky-bar', { detail: { visible: false } }));
         };
     }, []);
+
+    useEffect(() => {
+        if (galleryMedia.length <= 1 || galleryPaused || zoomModalOpen) return;
+        if (activeMedia && isVideoMedia(activeMedia)) return;
+
+        const timer = window.setInterval(() => {
+            setActiveMediaIndex((prev) => {
+                const imageIndices = galleryMedia
+                    .map((item, idx) => (!isVideoMedia(item) ? idx : -1))
+                    .filter((idx) => idx !== -1);
+                if (imageIndices.length <= 1) return prev;
+                const currentPos = imageIndices.indexOf(prev);
+                const nextPos = currentPos === -1 ? 0 : (currentPos + 1) % imageIndices.length;
+                return imageIndices[nextPos];
+            });
+        }, 3500);
+
+        return () => window.clearInterval(timer);
+    }, [galleryMedia, galleryPaused, activeMedia, zoomModalOpen]);
 
     const activePrice = selectedVariant ? selectedVariant.price : product.price;
     const activeSalePrice = selectedVariant ? selectedVariant.sale_price : product.sale_price;
@@ -232,9 +267,13 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
 
                 {/* Balanced 2-Column Hero (No vertical whitespace gap) */}
                 <div className="grid gap-4 lg:grid-cols-12 lg:items-start lg:gap-8">
-                    <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:gap-3 lg:col-span-6">
+                    <div
+                        className="flex flex-col-reverse gap-2.5 sm:flex-row sm:gap-3 lg:sticky lg:top-36 lg:col-span-6"
+                        onMouseEnter={() => setGalleryPaused(true)}
+                        onMouseLeave={() => setGalleryPaused(false)}
+                    >
                         {galleryMedia.length > 1 && (
-                            <div className="flex flex-row gap-2 overflow-x-auto pb-1 sm:max-h-[380px] sm:w-18 sm:shrink-0 sm:flex-col sm:overflow-y-auto sm:pb-0 sm:pr-0.5">
+                            <div className="flex flex-row gap-2 overflow-x-auto pb-1 sm:max-h-[380px] sm:w-18 sm:shrink-0 sm:flex-col sm:overflow-y-auto sm:pb-0 sm:pr-0.5 lg:max-h-[460px]">
                                 {galleryMedia.map((media, idx) => {
                                     const isActive = idx === activeMediaIndex;
                                     const isVid = isVideoMedia(media);
@@ -242,7 +281,10 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                         <button
                                             key={media.id ?? idx}
                                             type="button"
-                                            onClick={() => setActiveMediaIndex(idx)}
+                                            onClick={() => {
+                                                setActiveMediaIndex(idx);
+                                                setZoomLevel(1);
+                                            }}
                                             className={`relative aspect-square h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-xl border transition-all sm:h-auto sm:w-full ${
                                                 isVid ? 'bg-slate-900 text-white' : 'bg-slate-50'
                                             } ${
@@ -269,7 +311,7 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                             </div>
                         )}
 
-                        <div className="relative flex h-56 w-full shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border bg-slate-50 sm:h-[380px] sm:flex-1">
+                        <div className="relative flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border bg-slate-50 sm:aspect-auto sm:h-[380px] sm:flex-1 lg:h-[460px]">
                             {activeMedia ? (
                                 isVideoMedia(activeMedia) ? (
                                     getEmbedUrl(activeMedia.url) ? (
@@ -289,17 +331,35 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                         />
                                     )
                                 ) : (
-                                    <img
-                                        src={activeMedia.url}
-                                        alt={activeMedia.alt_text ?? product.name}
-                                        className="h-full w-full object-contain"
-                                    />
+                                    <>
+                                        <img
+                                            src={activeMedia.url}
+                                            alt={activeMedia.alt_text ?? product.name}
+                                            onClick={() => {
+                                                setZoomLevel(1);
+                                                setZoomModalOpen(true);
+                                            }}
+                                            className="h-full w-full cursor-zoom-in object-cover"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setZoomLevel(1.5);
+                                                setZoomModalOpen(true);
+                                            }}
+                                            aria-label="Zoom image"
+                                            title="Zoom image"
+                                            className="absolute bottom-3 right-3 z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-border bg-white/90 text-foreground shadow-sm backdrop-blur-xs transition-colors hover:bg-white"
+                                        >
+                                            <ZoomIn className="h-4 w-4" />
+                                        </button>
+                                    </>
                                 )
                             ) : (
                                 <img
                                     src="/images/product-placeholder.svg"
                                     alt={product.name}
-                                    className="h-full w-full object-contain"
+                                    className="h-full w-full object-cover"
                                 />
                             )}
                         </div>
@@ -314,6 +374,11 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                             {product.brand?.name && <span>{product.brand.name}</span>}
                             {(product.category?.name || product.brand?.name) && <span>·</span>}
                             <ProductRating rating={product.rating_avg} reviewsCount={product.reviews_count} />
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1">
+                                <Eye className="h-3.5 w-3.5" />
+                                {(product.views_count ?? 0).toLocaleString()} views
+                            </span>
                         </div>
 
                         <h1 className="text-lg font-bold leading-snug text-foreground sm:text-3xl">{product.name}</h1>
@@ -321,27 +386,18 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                         <ProductPrice price={activePrice} salePrice={activeSalePrice} size="lg" />
 
                         {product.short_description && (
-                            <p className="line-clamp-2 text-xs text-muted-foreground sm:text-sm">{product.short_description}</p>
+                            <p className="text-xs text-muted-foreground sm:text-sm">{product.short_description}</p>
                         )}
 
                         {product.variants && product.variants.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                                <span className="text-xs font-medium text-foreground sm:text-sm">Variant:</span>
-                                {product.variants.map((variant) => (
-                                    <button
-                                        key={variant.id}
-                                        type="button"
-                                        onClick={() => setSelectedVariant(variant)}
-                                        className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:py-1.5 ${
-                                            selectedVariant?.id === variant.id
-                                                ? 'border-primary bg-primary/5 text-primary'
-                                                : 'border-border bg-card text-foreground hover:bg-muted'
-                                        }`}
-                                    >
-                                        {variant.name}
-                                    </button>
-                                ))}
-                            </div>
+                            <VariantSelector
+                                variants={product.variants}
+                                selectedVariant={selectedVariant}
+                                onSelectVariant={(variant) => {
+                                    setSelectedVariant(variant);
+                                    setQuantity(1);
+                                }}
+                            />
                         )}
 
                         <div ref={mainActionsRef} className="space-y-2 pt-0.5 sm:space-y-2.5">
@@ -469,9 +525,11 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
 
                     <div className="p-4 sm:p-6">
                         {activeTab === 'description' && (
-                            <div className="space-y-3 text-sm leading-relaxed text-slate-700">
+                            <div className="space-y-3 text-sm leading-relaxed text-slate-700 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-5 [&_img]:max-w-full [&_img]:rounded-lg">
                                 {product.description ? (
-                                    <p className="whitespace-pre-line">{product.description}</p>
+                                    <div
+                                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(product.description) }}
+                                    />
                                 ) : product.short_description ? (
                                     <p>{product.short_description}</p>
                                 ) : (
@@ -653,17 +711,14 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                 </section>
 
                 {relatedProducts.length > 0 && (
-                    <section className="mt-8 sm:mt-10">
-                        <h2 className="mb-4 text-lg font-bold text-foreground sm:text-xl">Related Products</h2>
-                        <ProductGrid products={relatedProducts} />
-                    </section>
+                    <ProductCarousel title="Related Products" products={relatedProducts} />
                 )}
             </div>
 
-            {/* Mobile Sticky Buy Now Bar (only visible when main Buy Now is scrolled out of view) */}
+            {/* Sticky Quick Purchase Bar (sits above MobileBottomNav on mobile, bottom-0 on desktop) */}
             {showStickyBar && (
-                <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card px-3 py-2.5 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] md:hidden print:hidden">
-                    <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5">
+                <div className="fixed bottom-16 left-0 right-0 z-30 border-t border-border bg-card/95 px-3 py-2 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] backdrop-blur-xs md:bottom-0 sm:px-6 print:hidden">
+                    <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
                         <div className="flex min-w-0 flex-1 items-center gap-2.5">
                             {product.primary_image ? (
                                 <img
@@ -677,25 +732,194 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                 </div>
                             )}
                             <div className="min-w-0">
-                                <p className="truncate text-xs font-semibold text-foreground">{product.name}</p>
-                                <ProductPrice price={activePrice} salePrice={activeSalePrice} size="sm" />
+                                <p className="truncate text-xs font-semibold text-foreground sm:text-sm">
+                                    {product.name}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <ProductPrice price={activePrice} salePrice={activeSalePrice} size="sm" />
+                                    {selectedVariant && (
+                                        <span className="hidden text-xs text-muted-foreground sm:inline">
+                                            · {selectedVariant.name}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center">
+                        <div className="flex shrink-0 items-center gap-2">
+                            <div className="hidden shrink-0 items-center gap-1 sm:flex">
+                                <button
+                                    type="button"
+                                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                                    aria-label="Decrease quantity"
+                                    className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
+                                >
+                                    -
+                                </button>
+                                <span className="flex h-10 min-w-10 items-center justify-center rounded-lg border border-border bg-slate-50 px-2 font-mono text-sm font-bold">
+                                    {quantity}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setQuantity((q) => Math.min(Math.max(1, activeStock), q + 1))}
+                                    aria-label="Increase quantity"
+                                    className="flex h-10 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-sm font-semibold hover:bg-muted"
+                                >
+                                    +
+                                </button>
+                            </div>
+
                             <Button
                                 type="button"
-                                size="sm"
+                                size="icon"
+                                variant="outline"
+                                disabled={activeStock <= 0 || adding || buyingNow}
+                                loading={adding}
+                                onClick={handleAddToCart}
+                                aria-label={activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                                title={activeStock > 0 ? 'Add to Cart' : 'Out of Stock'}
+                            >
+                                <ShoppingCart className="h-4 w-4" />
+                            </Button>
+
+                            <Button
+                                type="button"
                                 disabled={activeStock <= 0 || adding || buyingNow}
                                 loading={buyingNow}
                                 onClick={handleBuyNow}
-                                className={`h-10 px-4 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
+                                className={`h-10 px-4 sm:px-6 ${activeStock > 0 && !buyingNow ? 'animate-buy-now-jump' : ''}`}
                             >
                                 <Zap className="h-4 w-4" />
                                 {buyingNow ? 'Wait...' : activeStock > 0 ? 'Buy Now' : 'Out'}
                             </Button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* Touch-Friendly Image Zoom Modal */}
+            {zoomModalOpen && activeMedia && !isVideoMedia(activeMedia) && (
+                <div
+                    className="fixed inset-0 z-50 flex flex-col bg-black/90 backdrop-blur-xs print:hidden"
+                    onClick={() => setZoomModalOpen(false)}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`${product.name} image zoom`}
+                >
+                    <div
+                        className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3 text-white"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <p className="truncate text-sm font-medium">{product.name}</p>
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                disabled={zoomLevel <= 1}
+                                onClick={() => setZoomLevel((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
+                                aria-label="Zoom out"
+                                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-40"
+                            >
+                                <ZoomOut className="h-4 w-4" />
+                            </button>
+                            <span className="min-w-11 text-center font-mono text-xs font-semibold">
+                                {Math.round(zoomLevel * 100)}%
+                            </span>
+                            <button
+                                type="button"
+                                disabled={zoomLevel >= 3}
+                                onClick={() => setZoomLevel((z) => Math.min(3, Number((z + 0.5).toFixed(1))))}
+                                aria-label="Zoom in"
+                                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-40"
+                            >
+                                <ZoomIn className="h-4 w-4" />
+                            </button>
+                            {zoomLevel > 1 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setZoomLevel(1)}
+                                    aria-label="Reset zoom"
+                                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                                >
+                                    <RotateCcw className="h-4 w-4" />
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setZoomModalOpen(false)}
+                                aria-label="Close zoom modal"
+                                className="ml-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                    </div>
+
+                    <div
+                        className="relative flex-1 overflow-auto p-4 sm:p-8"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex min-h-full min-w-full items-center justify-center">
+                            <img
+                                src={activeMedia.url}
+                                alt={activeMedia.alt_text ?? product.name}
+                                onClick={() => setZoomLevel((z) => (z > 1 ? 1 : 2))}
+                                style={{
+                                    width: `${zoomLevel * 100}%`,
+                                    maxWidth: zoomLevel === 1 ? '820px' : 'none',
+                                }}
+                                className={`rounded-xl object-contain transition-all duration-200 ${
+                                    zoomLevel > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                                }`}
+                            />
+                        </div>
+                    </div>
+
+                    {galleryMedia.filter((m) => !isVideoMedia(m)).length > 1 && (
+                        <div
+                            className="flex shrink-0 items-center justify-center gap-3 border-t border-white/10 px-4 py-3"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const imageIndices = galleryMedia
+                                        .map((item, idx) => (!isVideoMedia(item) ? idx : -1))
+                                        .filter((idx) => idx !== -1);
+                                    const pos = imageIndices.indexOf(activeMediaIndex);
+                                    const prevIdx =
+                                        pos <= 0
+                                            ? imageIndices[imageIndices.length - 1]
+                                            : imageIndices[pos - 1];
+                                    setActiveMediaIndex(prevIdx);
+                                    setZoomLevel(1);
+                                }}
+                                aria-label="Previous image"
+                                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                            >
+                                <ChevronLeft className="h-5 w-5" />
+                            </button>
+                            <span className="text-xs text-white/75">Tap image or + / - to zoom &amp; scroll</span>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const imageIndices = galleryMedia
+                                        .map((item, idx) => (!isVideoMedia(item) ? idx : -1))
+                                        .filter((idx) => idx !== -1);
+                                    const pos = imageIndices.indexOf(activeMediaIndex);
+                                    const nextIdx =
+                                        pos === -1 || pos >= imageIndices.length - 1
+                                            ? imageIndices[0]
+                                            : imageIndices[pos + 1];
+                                    setActiveMediaIndex(nextIdx);
+                                    setZoomLevel(1);
+                                }}
+                                aria-label="Next image"
+                                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                            >
+                                <ChevronRight className="h-5 w-5" />
+                            </button>
+                        </div>
+                    )}
                 </div>
             )}
         </AppLayout>

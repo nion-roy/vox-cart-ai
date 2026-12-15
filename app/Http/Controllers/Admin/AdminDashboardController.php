@@ -21,6 +21,7 @@ use App\Services\OrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -70,8 +71,8 @@ class AdminDashboardController extends Controller
 
         return Inertia::render('Admin/Products', [
             'products' => $products,
-            'categories' => Category::query()->select(['id', 'name'])->active()->orderBy('name')->get(),
-            'brands' => Brand::query()->select(['id', 'name'])->active()->orderBy('name')->get(),
+            'categories' => Cache::remember('admin.product_filter_categories', 300, fn () => Category::query()->select(['id', 'name'])->active()->orderBy('name')->get()),
+            'brands' => Cache::remember('admin.product_filter_brands', 300, fn () => Brand::query()->select(['id', 'name'])->active()->orderBy('name')->get()),
             'filters' => [
                 'search' => $search,
                 'category_id' => $categoryId,
@@ -115,7 +116,7 @@ class AdminDashboardController extends Controller
                 'created_at',
             ])
             ->with([
-                'shipment:shipments.id,shipments.order_id,shipments.courier_name,shipments.tracking_number,shipments.status,shipments.shipped_at',
+                'shipment',
                 'shippingMethod:id,name',
                 'items:id,order_id,product_id,product_variant_id,product_name,sku,variant_name,unit_price,quantity,line_total',
                 'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,city,district',
@@ -295,7 +296,7 @@ class AdminDashboardController extends Controller
         $order->load([
             'items:id,order_id,product_id,product_variant_id,product_name,sku,variant_name,unit_price,quantity,line_total',
             'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,city,district',
-            'shipment:shipments.id,shipments.order_id,shipments.courier_name,shipments.tracking_number,shipments.status,shipments.shipped_at',
+            'shipment',
             'statusHistories:id,order_id,changed_by,from_status,to_status,note,created_at',
             'statusHistories.actor:id,name',
         ]);
@@ -316,7 +317,7 @@ class AdminDashboardController extends Controller
                 'follow_up_at',
                 'created_at',
             ])
-            ->with('shipment:shipments.id,shipments.order_id,shipments.courier_name,shipments.tracking_number,shipments.status')
+            ->with('shipment')
             ->where(function ($q) use ($order, $suffix): void {
                 $q->where('customer_phone', $order->customer_phone);
                 if ($suffix !== '') {
@@ -535,12 +536,23 @@ class AdminDashboardController extends Controller
         }
     }
 
-    public function invoice(Order $order): Response
+    public function invoice(Request $request, Order $order): Response|JsonResponse
     {
-        $order->load(['items.product:id,slug', 'addresses', 'shipment']);
+        $order->load([
+            'items:id,order_id,product_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+            'items.product:id,slug',
+            'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+            'shipment',
+        ]);
+
+        $resolved = (new OrderResource($order))->resolve();
+
+        if ($request->wantsJson()) {
+            return response()->json(['order' => $resolved]);
+        }
 
         return Inertia::render('Admin/OrderInvoice', [
-            'order' => (new OrderResource($order))->resolve(),
+            'order' => $resolved,
         ]);
     }
 
@@ -551,8 +563,30 @@ class AdminDashboardController extends Controller
         abort_if($ids === [], 404);
 
         $orders = Order::query()
+            ->select([
+                'id',
+                'order_number',
+                'customer_name',
+                'customer_email',
+                'customer_phone',
+                'status',
+                'payment_status',
+                'payment_method',
+                'subtotal',
+                'discount_amount',
+                'shipping_charge',
+                'tax_amount',
+                'grand_total',
+                'notes',
+                'created_at',
+            ])
             ->whereIn('id', $ids)
-            ->with(['items.product:id,slug', 'addresses', 'shipment'])
+            ->with([
+                'items:id,order_id,product_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+                'items.product:id,slug',
+                'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+                'shipment',
+            ])
             ->latest('id')
             ->get();
 
@@ -578,9 +612,22 @@ class AdminDashboardController extends Controller
     public function aiLogs(): Response
     {
         return Inertia::render('Admin/AiLogs', [
-            'actionLogs' => AiActionLog::query()->latest('id')->limit(30)->get(),
-            'providerLogs' => AiProviderLog::query()->latest('id')->limit(30)->get(),
-            'lowStock' => Inventory::query()->lowStock()->with('product:id,name,sku')->limit(20)->get(),
+            'actionLogs' => AiActionLog::query()
+                ->select(['id', 'ai_conversation_id', 'user_id', 'intent', 'status', 'result_summary', 'created_at'])
+                ->latest('id')
+                ->limit(30)
+                ->get(),
+            'providerLogs' => AiProviderLog::query()
+                ->select(['id', 'provider', 'model', 'prompt_version', 'latency_ms', 'tokens_used', 'status', 'error_message', 'created_at'])
+                ->latest('id')
+                ->limit(30)
+                ->get(),
+            'lowStock' => Inventory::query()
+                ->select(['id', 'product_id', 'quantity', 'reserved_quantity', 'low_stock_threshold'])
+                ->lowStock()
+                ->with('product:id,name,sku')
+                ->limit(20)
+                ->get(),
         ]);
     }
 }

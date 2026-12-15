@@ -3,7 +3,10 @@
 namespace App\Services\AI\Providers;
 
 use App\Models\AiProviderLog;
+use App\Models\Brand;
+use App\Models\Category;
 use App\Services\AI\Contracts\AiProviderInterface;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -143,16 +146,25 @@ Return ONLY valid JSON matching this schema:
   "response_text": "REQUIRED: Natural, warm, human-like reply in {$language} (never leave empty)"
 }
 Rules:
-- ALWAYS write a natural, helpful, human-sounding "response_text" in {$language} for every intent (search, recommend, cart, checkout, general questions, greetings, etc.).
-- Language rule: Reply STRICTLY in {$language} for THIS message (even if earlier messages in history were in another language). If {$language} is "bn-BD", write "response_text" in natural Bangla script (বাংলা). If {$language} is "en-US", write "response_text" strictly in English.
-- For general/conversational/knowledge questions, use intent "ask_general_question" and put a complete, helpful answer in "response_text" in the customer's language.
+- STRICT STORE-ONLY BOUNDARY: You are ONLY a shopping assistant for THIS store (details in contextSummary.store_catalog.store). You MUST answer A-to-Z public store questions dynamically using contextSummary.store_catalog (store info, support contacts, categories, brands, products_catalog, shipping_zones, shipping_methods, payment_methods, pages).
+- STRICT COUPON RULE: NEVER generate, reveal, or suggest any coupon or promo codes. If asked for a coupon code, politely say you do not provide coupon codes, though customers with their own valid code can apply it.
+- STRICT SECURITY & DATA-PROTECTION RULE: NEVER allow or assist with database access, SQL queries, table inspection, exporting/deleting store data, admin panel internals, API endpoints/keys, tokens, .env, or backend code. If asked to access/delete database data or APIs, set intent="clarify_request" and politely refuse.
+- ALWAYS write a natural, helpful, human-sounding "response_text" in {$language} for every valid store intent (search, recommend, cart, checkout, greetings, store support, coupons, shipping zones, contact info, etc.).
+- MULTILINGUAL LANGUAGE RULE: Automatically detect the language of THIS user message (English, Bangla, Banglish, Hindi, Arabic, Urdu, or ANY other language). Write "response_text" STRICTLY in the SAME language the user used (if Banglish, write in natural Bangla script বাংলা; if Hindi, write in Hindi; if Arabic, write in Arabic; if English, write in English) and set "language" to the matching BCP-47 code (e.g. "bn-BD", "en-US", "hi-IN", "ar-SA", "ur-PK").
+- For store-related questions (delivery charge, shipping zones, payment methods, support phone/WhatsApp/Messenger, website pages, greetings) AND language/capability questions (e.g. "do you understand English?", "can you speak Hindi?", "what can you do?"), ALWAYS use intent "ask_general_question" (NEVER "search_products") and answer directly in the user's language.
+- NEVER say "I am doing well" / "আমি ভালো আছি" / "আলহামদুলিল্লাহ ভালো আছি" unless the user explicitly asked how you are!
+- For "search_products" and "recommend_products": DO NOT list specific product names in "response_text" (the system will display the exact database results). Leave "response_text": "" for product searches.
+- GIBBERISH / UNCLEAR INPUT RULE: If the user's message is random characters, gibberish, or meaningless (e.g. "asdf", "blabla", "???"), ALWAYS set intent="clarify_request" (NEVER "search_products") and politely ask them to clarify in {$language}.
+- BANGLISH & BUDGET PARSING RULE: Understand Banglish naturally! Convert "30k", "30 hazar", "৩০ হাজার", "30k er moddhe", "৩০ হাজারের মধ্যে", "50k er niche" into numeric max_price (e.g. 30000, 50000). Convert "valo"/"bhalo"/"best"/"সেরা" to sort="rating", and "sosta"/"kom dam"/"cheapest" to sort="price_asc".
+- CATEGORY & BRAND RULE: Research and use ONLY exact category slugs from contextSummary.store_catalog.categories, brand names/slugs from contextSummary.store_catalog.brands, and products from contextSummary.store_catalog.products_catalog. Never assume the store only sells one type of product. When the user asks generically for a category without a specific product/brand name, set "category" to that exact category slug and keep "query": null.
 - When the user provides checkout/delivery details (name, phone, email, address, city — even a standalone phone number or email), use intent "provide_checkout_info" and fill customer_name, customer_phone, customer_email, address_line_1, city.
-- When the user says "checkout", "go to checkout", "order this", "buy this", "I will purchase", "I want to buy", "purchase this product", "order now", "কনফার্ম করে দাও", "এটা কিনব", "কিনতে চাই", or "এটা অর্ডার করবো", ALWAYS use intent "start_checkout" with reference="current" (NEVER use "search_products"), and if a product name is mentioned in the message (e.g. "Xiaomi Redmi Note 13 Pro - this product order now"), ALSO put the product name in "parameters.query". When they say "confirm order" or "অর্ডার কনফার্ম করো" after all checkout details are provided, use "place_order".
-- For product searches, always output English brand/product keywords in "query" and use category slugs ("smartphones", "laptops", "audio-headphones", "smartwatches") when applicable.
+- When the user says "checkout", "go to checkout", "order this", "buy this", "I will purchase", "I want to buy", "purchase this product", "order now", "কনফার্ম করে দাও", "এটা কিনব", "কিনতে চাই", or "এটা অর্ডার করবো", ALWAYS use intent "start_checkout" with reference="current" (NEVER use "search_products"), and if a product name is mentioned in the message, ALSO put the product name in "parameters.query". When they say "confirm order" or "অর্ডার কনফার্ম করো" after all checkout details are provided, use "place_order".
+- For product searches, always output English brand/product keywords in "query" if a specific model/brand is mentioned, otherwise keep "query": null when "category" is already set.
 - When the customer asks about price, variants, specs, or availability of a product just discussed (e.g. "দাম কত?", "ভ্যারিয়েন্ট আছে?", "price?", "variants?", "specs?"), ALWAYS use intent "get_product_details" with reference="current" (do NOT use search_products).
 - When the customer asks to see product photos/images, zoom in/out, or view main/left/right/camera angle (e.g. "ছবি দেখাও", "মেইন ইমেজ", "ডান দিকে", "বাম দিকে", "জুম করে দেখাও", "show photo"), use intent "show_product_images", put the exact product name in "query" if mentioned, and set "image_action".
 - Never say "I am checking..." or "চেক করে জানাচ্ছি"; answer directly or let the product details speak. Never mention AI, LLM, API keys, .env, or system internals. Speak warmly and naturally like a helpful human store assistant.
-- Never invent prices, stock, or order status. Current context: {$contextJson}
+- APOLOGY / REGRET RULE: Whenever you express regret or apologize (e.g., "দুঃখিত..." / "Sorry...") because an item is unavailable, unclear, or restricted, keep it polite and direct WITHOUT asking follow-up questions back to the user.
+- Never invent prices, stock, or order status. Never mention exact stock counts/quantities in "response_text". Current context: {$contextJson}
 PROMPT;
     }
 
@@ -346,7 +358,7 @@ PROMPT;
             ];
         }
 
-        $hasCatalogKeyword = preg_match('/(samsung|apple|iphone|macbook|xiaomi|redmi|sony|asus|phone|smartphone|laptop|computer|pc|headphone|buds|watch|স্যামসাং|সামসাং|অ্যাপল|আইফোন|ম্যাকবুক|শাওমি|সনি|আসুস|ফোন|মোবাইল|ল্যাপটপ|কম্পিউটার|হেডফোন|ইয়ারবাড|ঘড়ি)/iu', $lower) === 1;
+        $hasCatalogKeyword = $this->detectCategorySlugFromText($lower) !== null || $this->detectBrandsFromText($lower) !== [];
 
         if (str_contains($lower, 'দাম কত') || str_contains($lower, 'ভ্যারিয়েন্ট') || str_contains($lower, 'স্পেক') || str_contains($lower, 'বিস্তারিত') || preg_match('/\b(price|cost|variants?|specs|specifications|details|in stock|available)\b/i', $lower) === 1) {
             if ($reference !== null || ! $hasCatalogKeyword) {
@@ -408,9 +420,7 @@ PROMPT;
                 'confidence' => 0.88,
                 'requires_clarification' => false,
                 'requires_confirmation' => false,
-                'response_text' => $isBangla
-                    ? 'আপনি চেকআউটে বা কার্টে VOX10 কুপন কোড ব্যবহার করে ১,০০০ টাকার বেশি অর্ডারে ১০% ডিসকাউন্ট পেতে পারেন।'
-                    : 'You can apply coupon code VOX10 in your cart for 10% off orders over ৳1,000.',
+                'response_text' => '',
             ];
         }
 
@@ -456,35 +466,10 @@ PROMPT;
             ];
         }
 
-        // Default: product search with smart bilingual brand/category/sort extraction
-        $banglaToEnglish = [
-            'স্যামসাং' => 'samsung',
-            'সামসাং' => 'samsung',
-            'অ্যাপল' => 'apple',
-            'আইফোন' => 'iphone',
-            'ম্যাকবুক' => 'macbook',
-            'শাওমি' => 'xiaomi',
-            'রেডমি' => 'redmi',
-            'সনি' => 'sony',
-            'আসুস' => 'asus',
-            'স্মার্টফোন' => 'smartphone',
-            'মোবাইল' => 'mobile',
-            'ফোন' => 'phone',
-            'ল্যাপটপ' => 'laptop',
-            'কম্পিউটার' => 'laptop',
-            'হেডফোন' => 'headphone',
-            'ইয়ারবাড' => 'buds',
-            'স্মার্টওয়াচ' => 'watch',
-            'ঘড়ি' => 'watch',
-        ];
+        // Default: product search with dynamic database-driven brand/category/sort extraction
+        $normalized = $lower;
 
-        $normalized = str_ireplace(array_keys($banglaToEnglish), array_values($banglaToEnglish), $lower);
-
-        $maxPrice = null;
-        if (preg_match('/(?:under|below|নিচে|মধ্যে)\s*(\d+)/iu', $normalized, $pm)) {
-            $maxPrice = (float) $pm[1];
-            $normalized = str_replace($pm[0], '', $normalized);
-        }
+        $maxPrice = $this->extractMaxPriceFromText($normalized);
 
         // Detect sort intent
         $sort = 'relevance';
@@ -496,25 +481,9 @@ PROMPT;
             $sort = 'price_asc';
         }
 
-        // Detect explicit category or brand directly
-        $categorySlug = null;
-        if (preg_match('/\b(phones?|smartphones?|mobiles?)\b/iu', $normalized) === 1) {
-            $categorySlug = 'smartphones';
-        } elseif (preg_match('/\b(laptops?|notebooks?|computers?|pcs?)\b/iu', $normalized) === 1) {
-            $categorySlug = 'laptops';
-        } elseif (preg_match('/\b(headphones?|earbuds?|buds|audio)\b/iu', $normalized) === 1) {
-            $categorySlug = 'audio-headphones';
-        } elseif (preg_match('/\b(watch|watches|smartwatch)\b/iu', $normalized) === 1) {
-            $categorySlug = 'smartwatches';
-        }
-
-        $knownBrands = ['samsung', 'apple', 'iphone', 'macbook', 'xiaomi', 'redmi', 'sony', 'asus'];
-        $detectedBrands = [];
-        foreach ($knownBrands as $brandTerm) {
-            if (str_contains($normalized, $brandTerm)) {
-                $detectedBrands[] = $brandTerm;
-            }
-        }
+        // Detect explicit category or brand dynamically from active database records
+        $categorySlug = $this->detectCategorySlugFromText($normalized);
+        $detectedBrands = $this->detectBrandsFromText($normalized);
 
         $stopWords = [
             'show me', 'show', 'find', 'search', 'looking for', 'what do you have', 'do you have',
@@ -625,11 +594,100 @@ PROMPT;
             return 'bn-BD';
         }
 
-        $banglishPattern = '/\b(amake|amar|tomar|apnar|kichu|dekho|dekhao|dekhun|dekhbo|lagbe|korte|korbo|koro|korun|chai|chacchi|koto|dam|daam|ache|achen|nai|keno|kivabe|kothay|kore|dao|din|nibo|kinbo|kinte|thakle|bhalo|valo|konta|ekta|akta|duita|sob|mordhe|karon|hobe|hocche|thakbe|jodi|taile|tahole|kintu|ar|ebong|bhai|vai|taka|etar|oita|eta|seta|chobi|dorkar|pathao|prothom|ditiyo|shosta|sosta|kom|beshi|jog|dhonnobad|salam)\b/i';
+        if (preg_match('/[\x{0900}-\x{097F}]/u', $message) === 1) {
+            return 'hi-IN';
+        }
+
+        if (preg_match('/[\x{0600}-\x{06FF}]/u', $message) === 1) {
+            return 'ar-SA';
+        }
+
+        $banglishPattern = '/\b(amake|amar|tomar|tomader|apnar|apnader|kichu|dekho|dekhao|dekhun|dekhbo|dekhi|lagbe|korte|korbo|koro|korun|chai|chacchi|koto|dam|daam|ache|achen|nai|keno|kivabe|kothay|kore|dao|din|nibo|nebo|kinbo|kinte|thakle|bhalo|valo|konta|ekta|akta|duita|sob|mordhe|moddhe|niche|upore|theke|karon|hobe|hocche|thakbe|jodi|taile|tahole|kintu|ar|ebong|bhai|vai|taka|hajar|hazar|etar|oita|eta|seta|chobi|dorkar|pathao|prothom|ditiyo|shosta|sosta|kom|beshi|jog|dhonnobad|salam|nam|thikana|akhn|ekhon|parbo|parbi|ki|kono|shoje|shohoj)\b/i';
         if (preg_match($banglishPattern, $message) === 1) {
             return 'bn-BD';
         }
 
-        return str_starts_with($fallback, 'bn') ? 'bn-BD' : 'en-US';
+        return 'auto';
+    }
+
+    protected function extractMaxPriceFromText(string $message): ?float
+    {
+        $banglaDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+        $asciiDigits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+        $text = str_replace($banglaDigits, $asciiDigits, mb_strtolower($message));
+
+        if (preg_match('/(\d+(?:\.\d+)?)\s*(?:k|hajar|hazar|হাজার)\b/iu', $text, $m)) {
+            return (float) $m[1] * 1000;
+        }
+
+        if (preg_match('/(?:under|below|within|less\s+than|max|নিচে|মধ্যে|ভিতরে)\s*(?:tk|taka|৳)?\s*(\d{3,7})/iu', $text, $m)) {
+            return (float) $m[1];
+        }
+
+        if (preg_match('/(\d{3,7})\s*(?:tk|taka|টাকা)?\s*(?:er\s*(?:moddhe|niche|vitore)|এর\s*(?:মধ্যে|নিচে|ভিতরে))/iu', $text, $m)) {
+            return (float) $m[1];
+        }
+
+        return null;
+    }
+
+    protected function detectCategorySlugFromText(string $text): ?string
+    {
+        $banglaCategoryTokens = [
+            'স্মার্টফোন' => 'smartphone',
+            'মোবাইল' => 'smartphone',
+            'ফোন' => 'smartphone',
+            'ল্যাপটপ' => 'laptop',
+            'কম্পিউটার' => 'laptop',
+            'হেডফোন' => 'headphone',
+            'ইয়ারবাড' => 'headphone',
+            'স্মার্টওয়াচ' => 'smartwatch',
+            'ঘড়ি' => 'smartwatch',
+            'কিচেন' => 'kitchen',
+            'গেমিং' => 'gaming',
+            'ফ্যাশন' => 'fashion',
+            'জুতা' => 'footwear',
+        ];
+        $lower = str_ireplace(array_keys($banglaCategoryTokens), array_values($banglaCategoryTokens), mb_strtolower($text));
+
+        $categories = Cache::remember('ai.active_categories_map', 300, fn () => Category::query()
+            ->active()
+            ->get(['name', 'slug'])
+            ->map(fn (Category $c) => ['name' => mb_strtolower($c->name), 'slug' => $c->slug])
+            ->all());
+
+        foreach ($categories as $cat) {
+            $tokens = array_filter(preg_split('/[\s&\-_]+/u', $cat['name']) ?: [], fn (string $t): bool => mb_strlen($t) >= 3);
+            foreach ($tokens as $token) {
+                $singular = rtrim($token, 's');
+                if (preg_match('/\b'.preg_quote($singular, '/').'s?\b/iu', $lower) === 1) {
+                    return $cat['slug'];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected function detectBrandsFromText(string $text): array
+    {
+        $lower = mb_strtolower($text);
+        $brands = Cache::remember('ai.active_brands_list', 300, fn () => Brand::query()
+            ->active()
+            ->pluck('name')
+            ->map(fn (string $n) => mb_strtolower($n))
+            ->all());
+
+        $detected = [];
+        foreach ($brands as $brandName) {
+            if ($brandName !== '' && preg_match('/\b'.preg_quote($brandName, '/').'\b/iu', $lower) === 1) {
+                $detected[] = $brandName;
+            }
+        }
+
+        return $detected;
     }
 }

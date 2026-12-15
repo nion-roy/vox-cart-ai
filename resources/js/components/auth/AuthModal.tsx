@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { useForm } from '@inertiajs/react';
-import { Mail, Lock, User, Phone, X, ArrowLeft, KeyRound } from 'lucide-react';
+import { Mail, Lock, User, Phone, ArrowLeft, KeyRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
+import { FormModal } from '@/components/shared/FormModal';
 
 interface AuthModalProps {
     open: boolean;
@@ -132,40 +132,31 @@ export function AuthModal({ open, initialMode = 'login', onOpenChange }: AuthMod
         });
     };
 
+    const modalTitle =
+        mode === 'login'
+            ? 'Sign in to VoxCart AI'
+            : mode === 'register'
+              ? 'Create your account'
+              : 'Reset password via Phone OTP';
+
+    const modalDescription =
+        mode === 'login'
+            ? 'Sign in using your phone number and password'
+            : mode === 'register'
+              ? 'Join VoxCart AI for personalized voice shopping'
+              : otpSent
+                ? 'Enter the 5-digit OTP sent to your phone'
+                : 'Enter your registered phone number to receive a 5-digit OTP';
+
     return (
-        <Dialog.Root open={open} onOpenChange={onOpenChange}>
-            <Dialog.Portal>
-                <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-2xs transition-opacity duration-200 data-[state=open]:opacity-100 data-[state=closed]:opacity-0" />
-                <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-2xl transition-all duration-200 data-[state=open]:scale-100 data-[state=open]:opacity-100 data-[state=closed]:scale-95 data-[state=closed]:opacity-0">
-                    <div className="flex items-start justify-between gap-4">
-                        <div>
-                            <Dialog.Title className="text-xl font-bold text-foreground">
-                                {mode === 'login'
-                                    ? 'Sign in to VoxCart AI'
-                                    : mode === 'register'
-                                      ? 'Create your account'
-                                      : 'Reset password via Phone OTP'}
-                            </Dialog.Title>
-                            <Dialog.Description className="mt-1 text-xs text-muted-foreground">
-                                {mode === 'login'
-                                    ? 'Sign in using your phone number and password'
-                                    : mode === 'register'
-                                      ? 'Join VoxCart AI for personalized voice shopping'
-                                      : otpSent
-                                        ? 'Enter the 5-digit OTP sent to your phone'
-                                        : 'Enter your registered phone number to receive a 5-digit OTP'}
-                            </Dialog.Description>
-                        </div>
-                        <Dialog.Close asChild>
-                            <button
-                                type="button"
-                                className="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-muted"
-                                aria-label="Close modal"
-                            >
-                                <X className="h-4 w-4" />
-                            </button>
-                        </Dialog.Close>
-                    </div>
+        <FormModal
+            open={open}
+            onOpenChange={onOpenChange}
+            title={modalTitle}
+            description={modalDescription}
+            maxWidthClass="max-w-md"
+        >
+            <div className="space-y-4">
 
                     {mode === 'login' && (
                         <form onSubmit={submitLogin} className="mt-5 space-y-4">
@@ -408,8 +399,7 @@ export function AuthModal({ open, initialMode = 'login', onOpenChange }: AuthMod
                             </div>
                         </form>
                     )}
-                </Dialog.Content>
-            </Dialog.Portal>
-        </Dialog.Root>
+            </div>
+        </FormModal>
     );
 }

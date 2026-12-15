@@ -19,6 +19,7 @@ class CatalogRepository implements CatalogRepositoryInterface
         'name',
         'slug',
         'sku',
+        'product_type',
         'short_description',
         'price',
         'sale_price',
@@ -28,6 +29,7 @@ class CatalogRepository implements CatalogRepositoryInterface
         'rating_avg',
         'reviews_count',
         'sales_count',
+        'views_count',
         'created_at',
     ];
 
@@ -56,30 +58,67 @@ class CatalogRepository implements CatalogRepositoryInterface
             ->get();
     }
 
+    /**
+     * @return array<int|string, mixed>
+     */
+    private function listRelations(): array
+    {
+        return [
+            'category:id,name,slug',
+            'brand:id,name,slug',
+            'images:id,product_id,url,media_type,alt_text,is_primary,sort_order',
+            'variants' => fn ($q) => $q->select(['id', 'product_id', 'sku', 'name', 'price', 'sale_price', 'attributes', 'is_active'])
+                ->active()
+                ->with('inventory:id,product_id,product_variant_id,quantity,reserved_quantity'),
+            'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
+        ];
+    }
+
     public function searchProducts(array $filters, int $perPage = 16): LengthAwarePaginator
+    {
+        return $this->buildSearchQuery($filters)
+            ->paginate($perPage)
+            ->withQueryString();
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array{items: Collection<int, Product>, total: int}
+     */
+    public function searchProductsSlice(array $filters, int $offset, int $limit = 5): array
+    {
+        $query = $this->buildSearchQuery($filters);
+        $total = (clone $query)->toBase()->getCountForPagination();
+        $items = $query->offset(max(0, $offset))->limit($limit)->get();
+
+        return [
+            'items' => $items,
+            'total' => $total,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function buildSearchQuery(array $filters): Builder
     {
         $query = Product::query()
             ->select(self::PRODUCT_COLUMNS)
             ->active()
-            ->with([
-                'category:id,name,slug',
-                'brand:id,name,slug',
-                'images:id,product_id,url,alt_text,is_primary,sort_order',
-                'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
-            ]);
+            ->with($this->listRelations());
 
         if (! empty($filters['q'])) {
             $query->search((string) $filters['q']);
         }
 
         if (! empty($filters['category'])) {
-            $categorySlug = (string) $filters['category'];
-            $query->whereHas('category', fn (Builder $q) => $q->where('slug', $categorySlug));
+            $categoryId = Category::query()->where('slug', (string) $filters['category'])->value('id');
+            $query->where('category_id', $categoryId ?? 0);
         }
 
         if (! empty($filters['brand'])) {
-            $brandSlug = (string) $filters['brand'];
-            $query->whereHas('brand', fn (Builder $q) => $q->where('slug', $brandSlug));
+            $brandId = Brand::query()->where('slug', (string) $filters['brand'])->value('id');
+            $query->where('brand_id', $brandId ?? 0);
         }
 
         if (isset($filters['min_price']) && is_numeric($filters['min_price'])) {
@@ -104,15 +143,15 @@ class CatalogRepository implements CatalogRepositoryInterface
 
         $sort = (string) ($filters['sort'] ?? 'relevance');
         match ($sort) {
-            'price_asc' => $query->orderByRaw('COALESCE(sale_price, price) ASC'),
-            'price_desc' => $query->orderByRaw('COALESCE(sale_price, price) DESC'),
-            'rating' => $query->orderByDesc('rating_avg'),
-            'popular' => $query->orderByDesc('sales_count'),
-            'newest' => $query->orderByDesc('created_at'),
+            'price_asc' => $query->orderByRaw('COALESCE(sale_price, price) ASC')->orderByDesc('id'),
+            'price_desc' => $query->orderByRaw('COALESCE(sale_price, price) DESC')->orderByDesc('id'),
+            'rating' => $query->orderByDesc('rating_avg')->orderByDesc('id'),
+            'popular' => $query->orderByDesc('sales_count')->orderByDesc('id'),
+            'newest' => $query->orderByDesc('created_at')->orderByDesc('id'),
             default => $query->orderByDesc('is_featured')->orderByDesc('sales_count')->orderByDesc('id'),
         };
 
-        return $query->paginate($perPage)->withQueryString();
+        return $query;
     }
 
     public function getFeaturedProducts(int $limit = 8): Collection
@@ -121,12 +160,7 @@ class CatalogRepository implements CatalogRepositoryInterface
             ->select(self::PRODUCT_COLUMNS)
             ->active()
             ->featured()
-            ->with([
-                'category:id,name,slug',
-                'brand:id,name,slug',
-                'images:id,product_id,url,alt_text,is_primary,sort_order',
-                'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
-            ])
+            ->with($this->listRelations())
             ->orderByDesc('sales_count')
             ->limit($limit)
             ->get();
@@ -138,12 +172,7 @@ class CatalogRepository implements CatalogRepositoryInterface
             ->select(self::PRODUCT_COLUMNS)
             ->active()
             ->trending()
-            ->with([
-                'category:id,name,slug',
-                'brand:id,name,slug',
-                'images:id,product_id,url,alt_text,is_primary,sort_order',
-                'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
-            ])
+            ->with($this->listRelations())
             ->orderByDesc('sales_count')
             ->limit($limit)
             ->get();
@@ -154,12 +183,7 @@ class CatalogRepository implements CatalogRepositoryInterface
         return Product::query()
             ->select(self::PRODUCT_COLUMNS)
             ->active()
-            ->with([
-                'category:id,name,slug',
-                'brand:id,name,slug',
-                'images:id,product_id,url,alt_text,is_primary,sort_order',
-                'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
-            ])
+            ->with($this->listRelations())
             ->latest('id')
             ->limit($limit)
             ->get();
@@ -168,15 +192,22 @@ class CatalogRepository implements CatalogRepositoryInterface
     public function findBySlug(string $slug): ?Product
     {
         return Product::query()
+            ->select(array_merge(self::PRODUCT_COLUMNS, ['description', 'specifications', 'meta_title', 'meta_description']))
             ->active()
             ->where('slug', $slug)
             ->with([
                 'category:id,name,slug',
                 'brand:id,name,slug',
-                'images:id,product_id,url,alt_text,is_primary,sort_order',
-                'variants' => fn ($q) => $q->active()->with('inventory:id,product_id,product_variant_id,quantity,reserved_quantity'),
+                'images:id,product_id,url,media_type,alt_text,is_primary,sort_order',
+                'variants' => fn ($q) => $q->select(['id', 'product_id', 'sku', 'name', 'price', 'sale_price', 'attributes', 'is_active'])
+                    ->active()
+                    ->with('inventory:id,product_id,product_variant_id,quantity,reserved_quantity'),
                 'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
-                'reviews' => fn ($q) => $q->where('is_approved', true)->with('user:id,name')->latest()->limit(10),
+                'reviews' => fn ($q) => $q->select(['id', 'product_id', 'user_id', 'rating', 'title', 'comment', 'admin_reply', 'replied_at', 'is_verified_purchase', 'created_at'])
+                    ->where('is_approved', true)
+                    ->with('user:id,name')
+                    ->latest('id')
+                    ->limit(10),
             ])
             ->first();
     }
@@ -184,12 +215,15 @@ class CatalogRepository implements CatalogRepositoryInterface
     public function findById(int $id): ?Product
     {
         return Product::query()
+            ->select(array_merge(self::PRODUCT_COLUMNS, ['description', 'specifications']))
             ->active()
             ->with([
                 'category:id,name,slug',
                 'brand:id,name,slug',
-                'images:id,product_id,url,alt_text,is_primary,sort_order',
-                'variants' => fn ($q) => $q->active()->with('inventory:id,product_id,product_variant_id,quantity,reserved_quantity'),
+                'images:id,product_id,url,media_type,alt_text,is_primary,sort_order',
+                'variants' => fn ($q) => $q->select(['id', 'product_id', 'sku', 'name', 'price', 'sale_price', 'attributes', 'is_active'])
+                    ->active()
+                    ->with('inventory:id,product_id,product_variant_id,quantity,reserved_quantity'),
                 'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
             ])
             ->find($id);
@@ -202,12 +236,7 @@ class CatalogRepository implements CatalogRepositoryInterface
             ->active()
             ->where('id', '!=', $product->id)
             ->when($product->category_id, fn (Builder $q) => $q->where('category_id', $product->category_id))
-            ->with([
-                'category:id,name,slug',
-                'brand:id,name,slug',
-                'images:id,product_id,url,alt_text,is_primary,sort_order',
-                'inventories:id,product_id,product_variant_id,quantity,reserved_quantity',
-            ])
+            ->with($this->listRelations())
             ->orderByDesc('sales_count')
             ->limit($limit)
             ->get();

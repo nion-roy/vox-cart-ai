@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { useToast } from '@/components/shared/ToastProvider';
 import { formatPrice } from '@/lib/utils';
+import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
 import { readWishlistItems, writeWishlist, type WishlistItem } from '@/lib/wishlist';
 
 interface WishlistModalProps {
@@ -17,6 +18,7 @@ export function WishlistModal({ open, onClose }: WishlistModalProps) {
     const [items, setItems] = useState<WishlistItem[]>([]);
     const [addingId, setAddingId] = useState<number | null>(null);
     const { toast } = useToast();
+    useLockBodyScroll(open);
 
     const loadItems = useCallback(() => {
         setItems(readWishlistItems());

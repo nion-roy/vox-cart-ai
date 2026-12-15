@@ -27,6 +27,7 @@ class ProductSearchRequest extends FormRequest
             'min_rating' => ['nullable', 'numeric', 'min:0', 'max:5'],
             'sort' => ['nullable', 'in:relevance,price_asc,price_desc,rating,popular,newest'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
+            'offset' => ['nullable', 'integer', 'min:0'],
         ];
     }
 }

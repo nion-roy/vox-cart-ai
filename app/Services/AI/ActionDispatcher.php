@@ -6,6 +6,8 @@ use App\Http\Resources\CartResource;
 use App\Http\Resources\ProductResource;
 use App\Models\AiActionLog;
 use App\Models\AiConversation;
+use App\Models\Category;
+use App\Models\Coupon;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ShippingMethod;
@@ -15,6 +17,7 @@ use App\Services\CartService;
 use App\Services\CatalogService;
 use App\Services\CheckoutService;
 use App\Services\OrderService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 
 class ActionDispatcher
@@ -149,39 +152,51 @@ class ActionDispatcher
     {
         $query = $params['query'] ?? null;
         $category = $params['category'] ?? null;
+        $brand = $params['brand'] ?? null;
+        $maxPrice = $params['max_price'] ?? null;
+        $minPrice = $params['min_price'] ?? null;
 
-        // Normalize generic category words (e.g. "mobile", "phone", "laptop") so they
-        // don't filter out products whose name/description doesn't literally contain "mobile".
-        if (is_string($query)) {
-            $lowerQ = mb_strtolower(trim($query));
-            $genericCategoryMap = [
-                'mobile' => 'smartphones',
-                'mobiles' => 'smartphones',
-                'phone' => 'smartphones',
-                'phones' => 'smartphones',
-                'smartphone' => 'smartphones',
-                'smartphones' => 'smartphones',
-                'laptop' => 'laptops',
-                'laptops' => 'laptops',
-                'headphone' => 'audio-headphones',
-                'headphones' => 'audio-headphones',
-                'earbuds' => 'audio-headphones',
-                'watch' => 'smartwatches',
-                'watches' => 'smartwatches',
-                'smartwatch' => 'smartwatches',
+        if ($query === null && $category === null && $brand === null && $maxPrice === null && $minPrice === null) {
+            return [
+                'status' => 'clarification_required',
+                'reply' => $isBangla
+                    ? 'আপনি কোন পণ্য বা ক্যাটাগরি খুঁজছেন? পণ্যের নাম, ক্যাটাগরি অথবা বাজেট বললে আমি খুঁজে দিচ্ছি।'
+                    : 'Which product or category are you looking for? Tell me a product name, category, or budget and I will find it.',
+                'data' => ['products' => []],
             ];
+        }
 
-            if (isset($genericCategoryMap[$lowerQ])) {
-                $category = $category ?: $genericCategoryMap[$lowerQ];
-                $query = null;
+        // Dynamically resolve generic category words against active DB categories
+        if (is_string($query)) {
+            $cleanedQ = trim((string) preg_replace('/\b(best|good|top|cheap|budget|new|latest|valo|bhalo|sosta)\b/iu', '', $query));
+            $cleanedQ = trim((string) preg_replace('/\s+/u', ' ', $cleanedQ));
+            $lowerQ = mb_strtolower($cleanedQ);
+
+            $activeCategories = Cache::remember('ai.active_categories_map', 300, fn () => Category::query()
+                ->active()
+                ->get(['name', 'slug'])
+                ->map(fn (Category $c) => ['name' => mb_strtolower($c->name), 'slug' => $c->slug])
+                ->all());
+
+            foreach ($activeCategories as $cat) {
+                $tokens = array_filter(preg_split('/[\s&\-_]+/u', $cat['name']) ?: [], fn (string $t): bool => mb_strlen($t) >= 3);
+                foreach ($tokens as $token) {
+                    $singular = rtrim($token, 's');
+                    if ($lowerQ === $token || $lowerQ === $singular || $lowerQ === $singular.'s' || $lowerQ === $cat['name'] || $lowerQ === $cat['slug']) {
+                        $category = $category ?: $cat['slug'];
+                        $query = null;
+                        break 2;
+                    }
+                }
             }
         }
 
         $products = $this->catalogService->search([
             'q' => $query,
             'category' => $category,
-            'max_price' => $params['max_price'] ?? null,
-            'min_price' => $params['min_price'] ?? null,
+            'brand' => $brand,
+            'max_price' => $maxPrice,
+            'min_price' => $minPrice,
             'sort' => $params['sort'] ?? 'relevance',
         ], 6);
 
@@ -230,15 +245,9 @@ class ActionDispatcher
         }
 
         $top = $collection->first();
-        $llmReply = $this->pickDynamicReply($validatedIntent, $isBangla);
-
-        if ($llmReply !== '') {
-            $reply = $llmReply;
-        } else {
-            $reply = $isBangla
-                ? "{$collection->count()}টি পণ্য পাওয়া গেছে। সেরা অপশন: {$top->name} (৳".number_format($top->effective_price, 0).", রেটিং {$top->rating_avg}★)।"
-                : "Found {$collection->count()} products. Top choice: {$top->name} at ৳".number_format($top->effective_price, 0)." ({$top->rating_avg}★).";
-        }
+        $reply = $isBangla
+            ? "{$collection->count()}টি পণ্য পাওয়া গেছে। সেরা অপশন: {$top->name} (৳".number_format($top->effective_price, 0).", রেটিং {$top->rating_avg}★)।"
+            : "Found {$collection->count()} products. Top choice: {$top->name} at ৳".number_format($top->effective_price, 0)." ({$top->rating_avg}★).";
 
         return [
             'status' => 'executed',
@@ -271,13 +280,11 @@ class ActionDispatcher
         ]);
 
         $priceFormatted = number_format((float) $product->effective_price, 0);
-        $stockCount = (int) $product->inventories->sum(fn ($inv) => max(0, (int) $inv->quantity - (int) $inv->reserved_quantity));
 
         $variantLines = $product->variants->map(function ($v) {
             $vPrice = number_format((float) $v->effective_price, 0);
-            $vStock = $v->inventory ? $v->inventory->available_quantity : 0;
 
-            return "• {$v->name}: ৳{$vPrice} ({$vStock}টি স্টকে)";
+            return "• {$v->name}: ৳{$vPrice}";
         })->implode("\n");
 
         $specsText = '';
@@ -288,7 +295,7 @@ class ActionDispatcher
         }
 
         if ($isBangla) {
-            $reply = "{$product->name}-এর বর্তমান দাম ৳{$priceFormatted} (স্টকে আছে {$stockCount}টি)।";
+            $reply = "{$product->name}-এর বর্তমান দাম ৳{$priceFormatted}।";
             if ($variantLines !== '') {
                 $reply .= "\nভ্যারিয়েন্টসমূহ:\n{$variantLines}";
             } else {
@@ -298,7 +305,7 @@ class ActionDispatcher
                 $reply .= "\nমূল ফিচার: {$specsText}।";
             }
         } else {
-            $reply = "{$product->name} is priced at ৳{$priceFormatted} ({$stockCount} in stock).";
+            $reply = "{$product->name} is priced at ৳{$priceFormatted}.";
             if ($variantLines !== '') {
                 $reply .= "\nAvailable variants:\n{$variantLines}";
             } else {
@@ -309,16 +316,13 @@ class ActionDispatcher
             }
         }
 
-        $related = $this->catalogService->getRelated($product, 2);
-        $allProducts = collect([$product])->merge($related);
-
         return [
             'status' => 'executed',
             'reply' => $reply,
-            'data' => ['products' => ProductResource::collection($allProducts)->resolve()],
+            'data' => [],
             'new_state' => [
                 'last_focused_product_id' => $product->id,
-                'last_product_ids' => $allProducts->pluck('id')->all(),
+                'last_product_ids' => [$product->id],
             ],
         ];
     }
@@ -434,6 +438,22 @@ class ActionDispatcher
         return $this->contextResolver->resolveProduct($conversation, (string) ($params['reference'] ?? 'current'));
     }
 
+    private function resolveDefaultVariantId(Product $product): ?int
+    {
+        if ($product->product_type !== 'variable') {
+            return null;
+        }
+
+        $variants = $product->variants()
+            ->active()
+            ->with('inventory:id,product_id,product_variant_id,quantity,reserved_quantity')
+            ->get(['id', 'product_id']);
+
+        $inStock = $variants->first(fn ($v) => $v->inventory && ($v->inventory->quantity - $v->inventory->reserved_quantity) > 0);
+
+        return ($inStock ?? $variants->first())?->id;
+    }
+
     private function handleAddToCart(
         AiConversation $conversation,
         array $params,
@@ -452,7 +472,7 @@ class ActionDispatcher
         }
 
         $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
-        $cart = $this->cartService->addItem($user, $guestToken, $product->id, null, $qty);
+        $cart = $this->cartService->addItem($user, $guestToken, $product->id, $this->resolveDefaultVariantId($product), $qty);
 
         return [
             'status' => 'executed',
@@ -642,6 +662,16 @@ class ActionDispatcher
             ];
         }
 
+        if (($params['topic'] ?? null) === 'coupon') {
+            return [
+                'status' => 'executed',
+                'reply' => $isBangla
+                    ? 'দুঃখিত, আমি কোনো কুপন কোড প্রদান করি না। তবে আপনার কাছে কোনো কুপন কোড থাকলে তা কার্টে বা চেকআউটে ব্যবহার করতে পারবেন।'
+                    : 'Sorry, I do not provide coupon codes. However, if you already have a valid coupon code, you can apply it in your cart or at checkout.',
+                'data' => [],
+            ];
+        }
+
         if (($params['topic'] ?? null) === 'shipping') {
             $methods = ShippingMethod::query()->active()->get(['name', 'charge', 'estimated_days']);
             if ($methods->isNotEmpty()) {
@@ -703,11 +733,15 @@ class ActionDispatcher
     ): array {
         $cart = $this->cartService->resolveCart($user, $guestToken);
 
-        if ($cart->items->isEmpty()) {
+        $hasExplicitTarget = ! empty($params['query']) || (! empty($params['reference']) && $params['reference'] !== 'current');
+        if ($cart->items->isEmpty() || $hasExplicitTarget) {
             $product = $this->resolveTargetProduct($conversation, $params);
             if ($product) {
-                $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
-                $cart = $this->cartService->addItem($user, $guestToken, $product->id, null, $qty);
+                $alreadyInCart = $cart->items->contains(fn ($item) => (int) $item->product_id === (int) $product->id);
+                if (! $alreadyInCart) {
+                    $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
+                    $cart = $this->cartService->addItem($user, $guestToken, $product->id, $this->resolveDefaultVariantId($product), $qty);
+                }
             }
         }
 
@@ -715,8 +749,8 @@ class ActionDispatcher
             return [
                 'status' => 'clarification_required',
                 'reply' => $isBangla
-                    ? 'আপনার কার্ট খালি। আগে একটি প্রোডাক্ট পছন্দ করুন (যেমন: "স্যামসাং ফোন দেখাও")।'
-                    : 'Your cart is empty. Please pick a product first (e.g. "Show me Samsung phones").',
+                    ? 'আপনার কার্ট খালি। আগে স্টোর থেকে একটি প্রোডাক্ট পছন্দ করুন।'
+                    : 'Your cart is empty. Please pick a product from the store first.',
                 'data' => [],
             ];
         }
@@ -769,16 +803,18 @@ class ActionDispatcher
 
         $nextField = $this->getNextMissingField($draft);
         $nextPrompt = $this->promptNextMissingField($draft, $isBangla);
+        $readyToConfirm = $nextField === null;
 
         return [
             'status' => 'executed',
             'reply' => $isBangla
-                ? "তথ্য ফর্মে সেট করা হয়েছে। {$nextPrompt}"
-                : "Updated your checkout form. {$nextPrompt}",
+                ? "তথ্য সেট করা হয়েছে। {$nextPrompt}"
+                : "Updated your details. {$nextPrompt}",
             'data' => [
                 'navigate_to' => '/checkout',
                 'checkout_url' => '/checkout',
                 'checkout_fields' => $draft,
+                'ready_to_confirm' => $readyToConfirm,
             ],
             'new_state' => [
                 'checkout_draft' => $draft,
@@ -894,11 +930,15 @@ class ActionDispatcher
     ): array {
         $cart = $this->cartService->resolveCart($user, $guestToken);
 
-        if ($cart->items->isEmpty()) {
+        $hasExplicitTarget = ! empty($params['query']) || (! empty($params['reference']) && $params['reference'] !== 'current');
+        if ($cart->items->isEmpty() || $hasExplicitTarget) {
             $product = $this->resolveTargetProduct($conversation, $params);
             if ($product) {
-                $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
-                $cart = $this->cartService->addItem($user, $guestToken, $product->id, null, $qty);
+                $alreadyInCart = $cart->items->contains(fn ($item) => (int) $item->product_id === (int) $product->id);
+                if (! $alreadyInCart) {
+                    $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
+                    $cart = $this->cartService->addItem($user, $guestToken, $product->id, $this->resolveDefaultVariantId($product), $qty);
+                }
             }
         }
 
@@ -980,8 +1020,8 @@ class ActionDispatcher
                 'order_id' => $order->id,
                 'order_number' => $order->order_number,
                 'status' => $order->status,
-                'order_url' => "/checkout/success/{$order->order_number}",
-                'navigate_to' => "/checkout/success/{$order->order_number}",
+                'order_url' => '/products',
+                'navigate_to' => '/products',
                 'clear_checkout_draft' => true,
             ],
             'new_state' => [

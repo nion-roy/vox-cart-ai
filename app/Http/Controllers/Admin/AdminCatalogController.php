@@ -3,13 +3,18 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\BulkStockAdjustmentRequest;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Inventory;
 use App\Models\Product;
 use App\Models\ProductImage;
+use App\Models\StockAdjustmentBatch;
+use App\Models\StockMovement;
+use App\Services\Admin\AdminProductService;
 use App\Services\CatalogService;
 use App\Services\InventoryService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -152,33 +157,204 @@ class AdminCatalogController extends Controller
         return back()->with('success', 'Product created.');
     }
 
-    public function inventory(): Response
+    public function inventory(Request $request): Response
     {
+        $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page')
+            : 10;
+        $search = trim((string) $request->input('search', ''));
+        $stockStatus = trim((string) $request->input('stock_status', ''));
+        $dateFrom = trim((string) $request->input('date_from', ''));
+        $dateTo = trim((string) $request->input('date_to', ''));
+
         $inventories = Inventory::query()
-            ->select(['id', 'product_id', 'product_variant_id', 'quantity', 'reserved_quantity', 'sold_quantity', 'low_stock_threshold'])
-            ->with(['product:id,name,sku', 'variant:id,name,sku'])
+            ->select(['id', 'product_id', 'product_variant_id', 'quantity', 'reserved_quantity', 'sold_quantity', 'low_stock_threshold', 'updated_at'])
+            ->with(['product:id,name,slug,sku,cost_price', 'variant:id,name,sku,cost_price'])
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($q) use ($search): void {
+                    $q->whereHas('product', fn ($pq) => $pq->where('name', 'like', "%{$search}%")->orWhere('sku', 'like', "%{$search}%"))
+                        ->orWhereHas('variant', fn ($vq) => $vq->where('name', 'like', "%{$search}%")->orWhere('sku', 'like', "%{$search}%"));
+                });
+            })
+            ->when($stockStatus === 'low', fn ($q) => $q->lowStock()->whereRaw('(quantity - reserved_quantity) > 0'))
+            ->when($stockStatus === 'out', fn ($q) => $q->whereRaw('(quantity - reserved_quantity) <= 0'))
+            ->when($stockStatus === 'in_stock', fn ($q) => $q->whereRaw('(quantity - reserved_quantity) > 0'))
+            ->when($dateFrom !== '', fn ($q) => $q->whereDate('updated_at', '>=', $dateFrom))
+            ->when($dateTo !== '', fn ($q) => $q->whereDate('updated_at', '<=', $dateTo))
             ->orderByRaw('(quantity - reserved_quantity) ASC')
-            ->paginate(20);
+            ->paginate($perPage)
+            ->withQueryString();
 
         return Inertia::render('Admin/Inventory', [
             'inventories' => $inventories,
+            'filters' => [
+                'search' => $search,
+                'stock_status' => $stockStatus,
+                'date_from' => $dateFrom,
+                'date_to' => $dateTo,
+                'per_page' => $perPage,
+            ],
         ]);
     }
 
     public function adjustInventory(Request $request, Inventory $inventory): RedirectResponse
     {
         $validated = $request->validate([
-            'delta' => ['required', 'integer', 'not_in:0'],
+            'type' => ['nullable', 'in:restock,adjustment,damage,loss,return'],
+            'direction' => ['nullable', 'in:in,out'],
+            'quantity' => ['nullable', 'integer', 'min:1'],
+            'delta' => ['nullable', 'integer', 'not_in:0'],
+            'unit_cost' => ['nullable', 'numeric', 'min:0'],
             'reason' => ['required', 'string', 'max:255'],
         ]);
 
-        $this->inventoryService->adjustStock(
-            $inventory,
-            (int) $validated['delta'],
-            $validated['reason'],
-            $request->user(),
-        );
+        if (! empty($validated['type']) && ! empty($validated['quantity'])) {
+            $product = $inventory->product()->firstOrFail();
+            app(\App\Services\Admin\AdminProductService::class)->adjustStock($product, [
+                'inventory_id' => $inventory->id,
+                'type' => $validated['type'],
+                'direction' => $validated['direction'] ?? 'in',
+                'quantity' => (int) $validated['quantity'],
+                'unit_cost' => $validated['unit_cost'] ?? null,
+                'reason' => $validated['reason'],
+            ], $request->user());
+        } else {
+            $this->inventoryService->adjustStock(
+                $inventory,
+                (int) ($validated['delta'] ?? 0),
+                $validated['reason'],
+                $request->user(),
+            );
+        }
 
-        return back()->with('success', 'Inventory adjusted.');
+        return back()->with('success', 'Stock adjusted and movement recorded.');
+    }
+
+    public function stockAdjustments(Request $request): Response
+    {
+        $perPage = in_array((int) $request->input('per_page'), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page')
+            : 10;
+        $search = trim((string) $request->input('search', ''));
+        $type = trim((string) $request->input('type', ''));
+        $dateFrom = trim((string) $request->input('date_from', ''));
+        $dateTo = trim((string) $request->input('date_to', ''));
+
+        $batches = StockAdjustmentBatch::query()
+            ->select(['id', 'reference_number', 'user_id', 'type', 'direction', 'reason', 'total_items', 'total_quantity', 'total_cost', 'adjusted_at'])
+            ->with([
+                'user:id,name',
+                'movements:id,stock_adjustment_batch_id,inventory_id,type,quantity_delta,quantity_after,unit_cost,total_cost',
+                'movements.inventory:id,product_id,product_variant_id',
+                'movements.inventory.product:id,name,slug,sku',
+                'movements.inventory.variant:id,name,sku',
+            ])
+            ->when($type !== '', fn ($q) => $q->where('type', $type))
+            ->when($dateFrom !== '', fn ($q) => $q->whereDate('adjusted_at', '>=', $dateFrom))
+            ->when($dateTo !== '', fn ($q) => $q->whereDate('adjusted_at', '<=', $dateTo))
+            ->when($search !== '', function ($q) use ($search): void {
+                $q->where(function ($sq) use ($search): void {
+                    $sq->where('reference_number', 'like', "%{$search}%")
+                        ->orWhere('reason', 'like', "%{$search}%");
+                });
+            })
+            ->latest('adjusted_at')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return Inertia::render('Admin/StockAdjustments', [
+            'batches' => $batches,
+            'filters' => [
+                'search' => $search,
+                'type' => $type,
+                'date_from' => $dateFrom,
+                'date_to' => $dateTo,
+                'per_page' => $perPage,
+            ],
+        ]);
+    }
+
+    public function createStockAdjustment(): Response
+    {
+        return Inertia::render('Admin/StockAdjustmentCreate');
+    }
+
+    public function searchStockItems(Request $request): JsonResponse
+    {
+        $q = trim((string) $request->input('q', ''));
+        if ($q === '') {
+            return response()->json([]);
+        }
+
+        $items = Inventory::query()
+            ->select(['id', 'product_id', 'product_variant_id', 'quantity', 'reserved_quantity'])
+            ->with([
+                'product:id,name,slug,sku,cost_price',
+                'product.images' => fn ($q) => $q
+                    ->select(['id', 'product_id', 'url', 'is_primary', 'sort_order'])
+                    ->where('media_type', 'image'),
+                'variant:id,name,sku,cost_price',
+            ])
+            ->where(function ($query): void {
+                $query->where(function ($sq): void {
+                    $sq->whereNull('product_variant_id')
+                        ->whereHas('product', fn ($pq) => $pq->where('product_type', 'single'));
+                })->orWhereHas('variant', fn ($vq) => $vq->where('is_active', true));
+            })
+            ->where(function ($query) use ($q): void {
+                $query->whereHas('product', function ($pq) use ($q): void {
+                    $pq->where('name', 'like', "%{$q}%")
+                        ->orWhere('sku', 'like', "%{$q}%")
+                        ->orWhere('barcode', 'like', "%{$q}%");
+                })->orWhereHas('variant', function ($vq) use ($q): void {
+                    $vq->where('name', 'like', "%{$q}%")
+                        ->orWhere('sku', 'like', "%{$q}%")
+                        ->orWhere('barcode', 'like', "%{$q}%");
+                });
+            })
+            ->orderBy('product_id')
+            ->orderBy('product_variant_id')
+            ->limit(25)
+            ->get()
+            ->map(fn (Inventory $inv) => [
+                'id' => $inv->id,
+                'product_name' => $inv->product?->name ?? 'Product',
+                'variant_name' => $inv->variant?->name,
+                'sku' => $inv->variant?->sku ?? $inv->product?->sku ?? '',
+                'image_url' => $inv->product?->images->first()?->url,
+                'cost_price' => (float) ($inv->variant?->cost_price ?? $inv->product?->cost_price ?? 0),
+                'available' => max(0, $inv->quantity - $inv->reserved_quantity),
+            ]);
+
+        return response()->json($items);
+    }
+
+    /**
+     * @throws Throwable
+     */
+    public function storeBulkStockAdjustment(
+        BulkStockAdjustmentRequest $request,
+        AdminProductService $adminProductService,
+    ): RedirectResponse {
+        $batch = $adminProductService->bulkAdjustStock($request->validated(), $request->user());
+
+        return redirect()
+            ->route('admin.stock-adjustments.invoice', $batch->reference_number)
+            ->with('success', "Stock adjustment #{$batch->reference_number} recorded.");
+    }
+
+    public function stockAdjustmentInvoice(StockAdjustmentBatch $batch): Response
+    {
+        $batch->load([
+            'user:id,name,email',
+            'movements:id,stock_adjustment_batch_id,inventory_id,type,quantity_delta,quantity_after,unit_cost,total_cost,reason',
+            'movements.inventory:id,product_id,product_variant_id',
+            'movements.inventory.product:id,name,slug,sku',
+            'movements.inventory.variant:id,name,sku',
+        ]);
+
+        return Inertia::render('Admin/StockAdjustmentInvoice', [
+            'batch' => $batch,
+        ]);
     }
 }

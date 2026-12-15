@@ -26,6 +26,12 @@ interface CatalogRepositoryInterface
     public function searchProducts(array $filters, int $perPage = 16): LengthAwarePaginator;
 
     /**
+     * @param  array<string, mixed>  $filters
+     * @return array{items: Collection<int, Product>, total: int}
+     */
+    public function searchProductsSlice(array $filters, int $offset, int $limit = 5): array;
+
+    /**
      * @return Collection<int, Product>
      */
     public function getFeaturedProducts(int $limit = 8): Collection;
