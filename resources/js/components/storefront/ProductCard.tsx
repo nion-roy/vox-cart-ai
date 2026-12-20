@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
-import axios from 'axios';
-import { CalendarClock, Eye, Heart, Loader2, ShoppingCart, Zap } from 'lucide-react';
+import { CalendarClock, Eye, Heart, Loader2, ShoppingCart, X, Zap } from 'lucide-react';
+import { extractApiError } from '@/services/apiClient';
+import { cartApi } from '@/services/cartApi';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FormModal } from '@/components/shared/FormModal';
@@ -48,7 +49,7 @@ export function ProductCard({
         isPreorder && product.preorder_release_date && product.preorder_release_date < todayIso
     );
     const inStock = product.available_stock > 0;
-    const variants: ProductVariant[] = product.variants ?? [];
+    const variants: ProductVariant[] = product.product_type === 'variable' ? (product.variants ?? []) : [];
     const hasOptions = variants.length > 0;
     const isVariableWithoutVariants = (product as Product & { product_type?: string }).product_type === 'variable' && !hasOptions;
     const activeBuyNowVariant =
@@ -108,22 +109,11 @@ export function ProductCard({
         }
 
         try {
-            const res = await axios.post('/cart-api/items', {
+            await cartApi.addItem({
                 product_id: product.id,
                 product_variant_id: variantId,
                 quantity: 1,
             });
-            const updatedCart = res.data?.data ?? res.data;
-            if (typeof window !== 'undefined') {
-                window.dispatchEvent(
-                    new CustomEvent('voxcart:cart-updated', {
-                        detail:
-                            typeof updatedCart?.items_count === 'number'
-                                ? { items_count: updatedCart.items_count }
-                                : { delta: 1 },
-                    })
-                );
-            }
 
             if (mode === 'buy_now') {
                 router.visit('/checkout');
@@ -135,11 +125,10 @@ export function ProductCard({
             }
             toast('Added to cart', `${product.name} added to your cart.`, 'success');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? (mode === 'buy_now' ? 'Could not proceed to checkout.' : 'Could not add item to cart.')
-                : mode === 'buy_now'
-                  ? 'Could not proceed to checkout.'
-                  : 'Could not add item to cart.';
+            const msg = extractApiError(
+                err,
+                mode === 'buy_now' ? 'Could not proceed to checkout.' : 'Could not add item to cart.'
+            );
             toast(mode === 'buy_now' ? 'Checkout error' : 'Cart error', msg, 'error');
         } finally {
             setInternalAdding(false);
@@ -231,15 +220,6 @@ export function ProductCard({
                     <div className="mt-1">
                         <ProductPrice price={product.price} salePrice={product.sale_price} size="sm" />
                     </div>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                        {hasOptions ? (
-                            'Options available'
-                        ) : inStock ? (
-                            <span className="text-emerald-700">In stock</span>
-                        ) : (
-                            <span className="text-red-600">Out of stock</span>
-                        )}
-                    </p>
                 </div>
 
                 <div className="flex shrink-0 flex-col items-end gap-2">
@@ -271,7 +251,7 @@ export function ProductCard({
                             className="h-8 bg-amber-500 px-3 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
                         >
                             <CalendarClock className="h-3.5 w-3.5" />
-                            {buyingNow ? 'Redirecting...' : isPreorderExpired ? 'Pre-Order Ended' : 'Pre-Order'}
+                            {buyingNow ? 'Pre-Order...' : 'Pre-Order'}
                         </Button>
                     ) : (
                         <button
@@ -377,20 +357,6 @@ export function ProductCard({
                     <ProductPrice price={product.price} salePrice={product.sale_price} size="sm" />
                 </div>
 
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                    {isPreorder ? (
-                        <span className={`font-medium ${isPreorderExpired ? 'text-red-600' : 'text-amber-600'}`}>
-                            {isPreorderExpired ? 'Pre-Order Ended' : 'Available for Pre-Order'}
-                        </span>
-                    ) : hasOptions ? (
-                        'Options available'
-                    ) : inStock ? (
-                        <span className="text-emerald-700">In stock</span>
-                    ) : (
-                        <span className="text-red-600">Out of stock</span>
-                    )}
-                </div>
-
                 {isPreorder ? (
                     <Button
                         type="button"
@@ -398,10 +364,12 @@ export function ProductCard({
                         disabled={isPreorderExpired || buyingNow}
                         loading={buyingNow}
                         onClick={handleBuyNow}
-                        className="mt-2 h-8 w-full bg-amber-500 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
+                        className={`mt-2 h-8 w-full bg-amber-500 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-50 ${
+                            !isPreorderExpired && !buyingNow ? 'animate-buy-now-jump' : ''
+                        }`}
                     >
                         <CalendarClock className="h-3.5 w-3.5" />
-                        {buyingNow ? 'Redirecting...' : isPreorderExpired ? 'Pre-Order Ended' : 'Pre-Order'}
+                        {buyingNow ? 'Pre-Order...' : 'Pre-Order'}
                     </Button>
                 ) : (
                     <Button
@@ -415,7 +383,7 @@ export function ProductCard({
                         }`}
                     >
                         <Zap className="h-3.5 w-3.5" />
-                        {buyingNow ? 'Redirecting...' : inStock ? 'Buy Now' : 'Out of Stock'}
+                        {buyingNow ? 'Buy Now...' : inStock ? 'Buy Now' : 'Out of Stock'}
                     </Button>
                 )}
             </div>
@@ -469,9 +437,11 @@ export function ProductCard({
                             <Button
                                 type="button"
                                 variant="outline"
+                                className="gap-1.5"
                                 onClick={() => setBuyNowModalOpen(false)}
                             >
-                                Cancel
+                                <X className="h-4 w-4" />
+                                Close
                             </Button>
                             <Button
                                 type="button"
@@ -479,7 +449,9 @@ export function ProductCard({
                                 loading={buyingNow}
                                 className={
                                     isPreorder
-                                        ? 'bg-amber-500 text-white hover:bg-amber-600'
+                                        ? `bg-amber-500 text-white hover:bg-amber-600 ${
+                                              !isPreorderExpired && !buyingNow ? 'animate-buy-now-jump' : ''
+                                          }`
                                         : activeBuyNowVariant && activeBuyNowVariant.available_stock > 0 && !buyingNow
                                           ? 'animate-buy-now-jump'
                                           : ''
@@ -490,7 +462,7 @@ export function ProductCard({
                                 }}
                             >
                                 {isPreorder ? <CalendarClock /> : <Zap />}
-                                {isPreorder ? 'Pre-Order Now' : 'Proceed to Checkout'}
+                                {isPreorder ? 'Pre-Order Now' : 'Buy Now'}
                             </Button>
                         </div>
                     </div>

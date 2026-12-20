@@ -275,4 +275,39 @@ class OrderService
             throw $e;
         }
     }
+
+    public function loadOrderDetails(Order $order): Order
+    {
+        return $order->loadMissing([
+            'items:id,order_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+            'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+            'statusHistories:id,order_id,from_status,to_status,note,created_at',
+            'shipment',
+        ]);
+    }
+
+    public function loadOrderInvoice(Order $order): Order
+    {
+        return $order->loadMissing([
+            'items:id,order_id,product_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+            'items.product:id,slug',
+            'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+            'shipment',
+        ]);
+    }
+
+    public function authorizeAndLoadThankYouOrder(Order $order, ?User $user, ?string $guestToken): Order
+    {
+        if ($order->user_id !== null) {
+            abort_unless($user && ($user->id === $order->user_id || $user->isAdmin()), 403);
+        } else {
+            abort_unless($guestToken && $order->guest_token === $guestToken, 403);
+        }
+
+        return $order->loadMissing([
+            'items:id,order_id,product_name,sku,variant_name,unit_price,quantity,line_total',
+            'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
+            'shipment',
+        ]);
+    }
 }

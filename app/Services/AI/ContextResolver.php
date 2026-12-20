@@ -40,6 +40,10 @@ class ContextResolver
             return null;
         }
 
+        if (count($productIds) > 1 && $reference === null && ! $focusedId) {
+            return null;
+        }
+
         return match ($reference) {
             'first' => $products->get(0),
             'second' => $products->get(1),

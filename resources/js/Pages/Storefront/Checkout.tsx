@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, usePage, router } from '@inertiajs/react';
-import axios from 'axios';
+import { extractApiError } from '@/services/apiClient';
+import { cartApi, emitCartUpdated } from '@/services/cartApi';
+import { checkoutApi } from '@/services/checkoutApi';
 import {
     MapPin,
     Truck,
@@ -18,6 +20,7 @@ import {
     Smartphone,
     Landmark,
     X,
+    Pencil,
 } from 'lucide-react';
 import { AppLayout } from '@/Layouts/AppLayout';
 import { Button } from '@/components/ui/button';
@@ -29,6 +32,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Breadcrumb } from '@/components/shared/Breadcrumb';
+import { CheckoutAddressModal } from '@/components/storefront/CheckoutAddressModal';
 import { useToast } from '@/components/shared/ToastProvider';
 import { formatPrice, formatVariantLabel } from '@/lib/utils';
 import bdLocations from '@/data/bdLocations.json';
@@ -56,10 +60,13 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         : undefined;
 
     const [cart, setCart] = useState<Cart>(initialCart);
+    const [savedAddresses, setSavedAddresses] = useState<UserAddress[]>(Array.isArray(addresses) ? addresses : []);
     const [selectedAddressId, setSelectedAddressId] = useState<number | null>(defaultAddr?.id ?? null);
-    const [customerName, setCustomerName] = useState(auth.user?.name ?? defaultAddr?.recipient_name ?? '');
+    const [addressModalOpen, setAddressModalOpen] = useState<boolean>(false);
+    const isReadOnly = savedAddresses.length > 0 && selectedAddressId !== null;
+    const [customerName, setCustomerName] = useState(defaultAddr?.recipient_name ?? auth.user?.name ?? '');
     const [customerEmail, setCustomerEmail] = useState(auth.user?.email ?? '');
-    const [customerPhone, setCustomerPhone] = useState(auth.user?.phone ?? defaultAddr?.phone ?? '');
+    const [customerPhone, setCustomerPhone] = useState(defaultAddr?.phone ?? auth.user?.phone ?? '');
     const [addressLine1, setAddressLine1] = useState(defaultAddr?.address_line_1 ?? '');
     const findDivisionByDistrict = (districtName: string) =>
         bdLocations.divisions.find((div) =>
@@ -67,6 +74,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         );
 
     const initialDivision =
+        defaultAddr?.area ??
         (defaultAddr?.city ? findDivisionByDistrict(defaultAddr.city)?.name : undefined) ??
         bdLocations.divisions[0].name;
     const initialDistrict = defaultAddr?.city ?? bdLocations.divisions[0].districts[0].name;
@@ -173,8 +181,8 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         if (digits.length < 10) return;
 
         const timer = window.setTimeout(() => {
-            axios
-                .post('/checkout-api/lead', {
+            checkoutApi
+                .captureLead({
                     customer_name: customerName || null,
                     customer_phone: customerPhone,
                     customer_email: customerEmail || null,
@@ -216,12 +224,10 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         if (!couponCode.trim()) return;
         setApplyingCoupon(true);
         try {
-            const res = await axios.post('/cart-api/coupon', { coupon_code: couponCode });
-            setCart(res.data.data ?? res.data);
+            setCart(await cartApi.applyCoupon(couponCode));
             toast('Coupon applied', 'Discount has been updated.', 'success');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err) ? err.response?.data?.message ?? 'Invalid coupon.' : 'Invalid coupon.';
-            toast('Coupon error', msg, 'error');
+            toast('Coupon error', extractApiError(err, 'Invalid coupon.'), 'error');
         } finally {
             setApplyingCoupon(false);
         }
@@ -230,13 +236,11 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
     const handleRemoveCoupon = async () => {
         setApplyingCoupon(true);
         try {
-            const res = await axios.delete('/cart-api/coupon');
-            setCart(res.data.data ?? res.data);
+            setCart(await cartApi.removeCoupon());
             setCouponCode('');
             toast('Coupon removed', 'Coupon discount has been removed.', 'info');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err) ? err.response?.data?.message ?? 'Could not remove coupon.' : 'Could not remove coupon.';
-            toast('Coupon error', msg, 'error');
+            toast('Coupon error', extractApiError(err, 'Could not remove coupon.'), 'error');
         } finally {
             setApplyingCoupon(false);
         }
@@ -245,11 +249,9 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
     const handleShippingChange = async (nextId: number) => {
         setShippingMethodId(nextId);
         try {
-            const res = await axios.patch('/cart-api/shipping', { shipping_method_id: nextId });
-            setCart(res.data.data ?? res.data);
+            setCart(await cartApi.updateShipping(nextId));
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err) ? err.response?.data?.message ?? 'Could not update shipping.' : 'Could not update shipping.';
-            toast('Shipping error', msg, 'error');
+            toast('Shipping error', extractApiError(err, 'Could not update shipping.'), 'error');
         }
     };
 
@@ -262,7 +264,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
         setSubmitting(true);
         try {
             const idempotencyKey = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const res = await axios.post('/checkout-api', {
+            const order = await checkoutApi.placeOrder({
                 idempotency_key: idempotencyKey,
                 customer_name: customerName,
                 customer_email: customerEmail || null,
@@ -281,18 +283,11 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                 },
             });
 
-            const order = res.data.data ?? res.data;
-            if (typeof window !== 'undefined') {
-                window.dispatchEvent(new CustomEvent('voxcart:cart-updated', { detail: { items_count: 0 } }));
-            }
+            emitCartUpdated({ items_count: 0 });
             if (paymentMethod !== 'cod') {
-                const payRes = await axios.post('/api/v1/payments/initiate', {
-                    order_id: order.id,
-                    gateway: paymentMethod,
-                });
-                const redirectUrl = payRes.data?.redirect_url;
-                if (redirectUrl) {
-                    window.location.href = redirectUrl;
+                const payRes = await checkoutApi.initiatePayment(order.id, paymentMethod);
+                if (payRes.redirect_url) {
+                    window.location.href = payRes.redirect_url;
                     return;
                 }
             }
@@ -300,8 +295,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
             toast('Order confirmed!', `Order ${order.order_number} placed successfully.`, 'success');
             router.visit(`/checkout/success/${order.order_number}`);
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err) ? err.response?.data?.message ?? 'Checkout failed.' : 'Checkout failed.';
-            toast('Checkout error', msg, 'error');
+            toast('Checkout error', extractApiError(err, 'Checkout failed.'), 'error');
         } finally {
             setSubmitting(false);
         }
@@ -309,7 +303,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
 
     return (
         <AppLayout title="Checkout" cartCount={cart.items_count}>
-            <div className="mx-auto w-full max-w-7xl overflow-x-hidden px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
+            <div className="mx-auto w-full max-w-7xl overflow-x-clip px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
                 <Breadcrumb
                     className="mb-3"
                     items={[
@@ -328,47 +322,26 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
 
                 <form onSubmit={handleSubmit} className="grid min-w-0 gap-6 lg:grid-cols-12 lg:gap-8">
                     <div className="min-w-0 space-y-5 sm:space-y-6 lg:col-span-8">
-                        {addresses.length > 0 && (
-                            <section className="rounded-2xl border border-border bg-card p-4 shadow-2xs sm:p-6">
-                                <div className="mb-4 flex items-center gap-2">
-                                    <MapPin className="h-5 w-5 text-primary" />
-                                    <h2 className="text-base font-semibold text-foreground">Saved Delivery Addresses</h2>
-                                </div>
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                    {addresses.map((addr) => {
-                                        const active = selectedAddressId === addr.id;
-                                        return (
-                                            <button
-                                                key={addr.id}
-                                                type="button"
-                                                onClick={() => selectSavedAddress(addr)}
-                                                className={`cursor-pointer rounded-xl border p-3.5 text-left text-sm transition-all ${
-                                                    active
-                                                        ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                                                        : 'border-border hover:border-primary/40'
-                                                }`}
-                                            >
-                                                <div className="flex items-center justify-between">
-                                                    <span className="font-semibold text-foreground">{addr.label}</span>
-                                                    {active && <CheckCircle2 className="h-4 w-4 text-primary" />}
-                                                </div>
-                                                <p className="mt-1 text-xs font-medium text-foreground">{addr.recipient_name}</p>
-                                                <p className="text-xs text-muted-foreground">
-                                                    {addr.address_line_1}, {addr.city}
-                                                </p>
-                                                <p className="text-xs text-muted-foreground">{addr.phone}</p>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </section>
-                        )}
-
                         <section className="rounded-2xl border border-border bg-card p-4 shadow-2xs sm:p-6">
-                            <div className="mb-4 flex items-center gap-2">
-                                <MapPin className="h-5 w-5 text-primary" />
-                                <h2 className="text-base font-semibold text-foreground">1. Delivery Details</h2>
+                            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <MapPin className="h-5 w-5 text-primary" />
+                                    <h2 className="text-base font-semibold text-foreground">1. Delivery Details</h2>
+                                </div>
+                                {savedAddresses.length > 0 && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="gap-1.5"
+                                        onClick={() => setAddressModalOpen(true)}
+                                    >
+                                        <Pencil className="h-3.5 w-3.5 text-primary" />
+                                        Change
+                                    </Button>
+                                )}
                             </div>
+
                             <div className="space-y-4">
                                 <div className="grid gap-4 sm:grid-cols-2">
                                     <div className="space-y-1.5">
@@ -379,6 +352,8 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                             value={customerName}
                                             onChange={(e) => setCustomerName(e.target.value)}
                                             placeholder="Enter your full name"
+                                            readOnly={isReadOnly}
+                                            className={isReadOnly ? 'bg-muted/40 text-muted-foreground' : ''}
                                             required
                                         />
                                     </div>
@@ -390,6 +365,8 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                             value={customerPhone}
                                             onChange={(e) => setCustomerPhone(e.target.value)}
                                             placeholder="01XXXXXXXXX"
+                                            readOnly={isReadOnly}
+                                            className={isReadOnly ? 'bg-muted/40 text-muted-foreground' : ''}
                                             required
                                         />
                                     </div>
@@ -403,6 +380,8 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         value={customerEmail}
                                         onChange={(e) => setCustomerEmail(e.target.value)}
                                         placeholder="you@example.com (optional)"
+                                        readOnly={isReadOnly}
+                                        className={isReadOnly ? 'bg-muted/40 text-muted-foreground' : ''}
                                     />
                                 </div>
                                 <div className="space-y-1.5">
@@ -413,6 +392,8 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         value={addressLine1}
                                         onChange={(e) => setAddressLine1(e.target.value)}
                                         placeholder="House 12, Road 4, Block B"
+                                        readOnly={isReadOnly}
+                                        className={isReadOnly ? 'bg-muted/40 text-muted-foreground' : ''}
                                         required
                                     />
                                 </div>
@@ -422,6 +403,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         <SearchableSelect
                                             id="division"
                                             leftIcon={MapPin}
+                                            disabled={isReadOnly}
                                             value={selectedDivisionObj.name}
                                             placeholder="Select division..."
                                             searchPlaceholder="Search division..."
@@ -442,6 +424,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         <SearchableSelect
                                             id="district"
                                             leftIcon={MapPin}
+                                            disabled={isReadOnly}
                                             value={selectedDistrictObj?.name ?? ''}
                                             placeholder="Select district..."
                                             searchPlaceholder="Search district..."
@@ -458,6 +441,7 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                                         <SearchableSelect
                                             id="thana"
                                             leftIcon={MapPin}
+                                            disabled={isReadOnly}
                                             value={availableThanas.includes(thana) ? thana : (availableThanas[0] ?? '')}
                                             placeholder="Select thana..."
                                             searchPlaceholder="Search thana..."
@@ -541,8 +525,8 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                         </section>
                     </div>
 
-                    <aside className="min-w-0 lg:col-span-4">
-                        <div className="sticky top-24 space-y-5 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6">
+                    <aside className="min-w-0 lg:sticky lg:top-32 lg:col-span-4 lg:self-start">
+                        <div className="space-y-5 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6">
                             <div className="flex items-center justify-between border-b border-border pb-3">
                                 <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                                     <ShoppingBag className="h-4 w-4 text-primary" /> Order Summary
@@ -661,6 +645,20 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
                         </div>
                     </aside>
                 </form>
+
+                <CheckoutAddressModal
+                    open={addressModalOpen}
+                    onOpenChange={setAddressModalOpen}
+                    addresses={savedAddresses}
+                    selectedAddressId={selectedAddressId}
+                    onSelect={(addr) => {
+                        selectSavedAddress(addr);
+                        setAddressModalOpen(false);
+                    }}
+                    onCreated={(created) => {
+                        setSavedAddresses((prev) => [created, ...prev]);
+                    }}
+                />
             </div>
         </AppLayout>
     );

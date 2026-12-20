@@ -1,9 +1,11 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminAttributeController;
+use App\Http\Controllers\Admin\AdminBlogController;
 use App\Http\Controllers\Admin\AdminBrandController;
 use App\Http\Controllers\Admin\AdminCatalogController;
 use App\Http\Controllers\Admin\AdminCategoryController;
+use App\Http\Controllers\Admin\AdminContactMessageController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminOperationsController;
 use App\Http\Controllers\Admin\AdminProductController;
@@ -15,12 +17,19 @@ use App\Http\Controllers\Web\CartPageController;
 use App\Http\Controllers\Web\CatalogController;
 use App\Http\Controllers\Web\HomeController;
 use App\Http\Controllers\Web\OrderPageController;
+use App\Http\Controllers\Web\WebsitePageController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [HomeController::class, 'index'])->name('home');
-Route::inertia('/about', 'Storefront/About')->name('about');
-Route::inertia('/contact', 'Storefront/Contact')->name('contact');
-Route::inertia('/blog', 'Storefront/Blog')->name('blog');
+Route::get('/about', [WebsitePageController::class, 'about'])->name('about');
+Route::get('/contact', [WebsitePageController::class, 'contact'])->name('contact');
+Route::post('/contact', [WebsitePageController::class, 'submitContact'])->name('contact.submit');
+Route::get('/blog', [WebsitePageController::class, 'blog'])->name('blog');
+Route::get('/blog/{slug}', [WebsitePageController::class, 'blogShow'])->name('blog.show');
+Route::get('/returns-refunds', fn () => app(WebsitePageController::class)->policy('returns'))->name('returns-refunds');
+Route::get('/shipping-policy', fn () => app(WebsitePageController::class)->policy('shipping'))->name('shipping-policy');
+Route::get('/terms', fn () => app(WebsitePageController::class)->policy('terms'))->name('terms');
+Route::get('/privacy', fn () => app(WebsitePageController::class)->policy('privacy'))->name('privacy');
 Route::get('/products', [CatalogController::class, 'index'])->name('catalog.index');
 Route::get('/products/{slug}', [CatalogController::class, 'show'])->name('catalog.show');
 Route::post('/products/{product:slug}/view', [CatalogController::class, 'recordView'])->name('catalog.view');
@@ -43,7 +52,11 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/products/{product}/reviews', [CatalogController::class, 'storeReview'])->name('catalog.reviews.store');
     Route::get('/orders', [OrderPageController::class, 'index'])->name('orders.index');
     Route::get('/orders/{order}', [OrderPageController::class, 'show'])->name('orders.show');
+    Route::get('/orders/{order}/invoice', [OrderPageController::class, 'invoice'])->name('orders.invoice');
     Route::get('/account/addresses', [AccountController::class, 'addresses'])->name('account.addresses');
+    Route::post('/account/addresses', [AccountController::class, 'storeAddress'])->name('account.addresses.store');
+    Route::put('/account/addresses/{address}', [AccountController::class, 'updateAddress'])->name('account.addresses.update');
+    Route::delete('/account/addresses/{address}', [AccountController::class, 'destroyAddress'])->name('account.addresses.destroy');
     Route::get('/account/profile', [AccountController::class, 'profile'])->name('account.profile');
     Route::patch('/account/profile', [AccountController::class, 'updateProfile'])->name('account.profile.update');
 });
@@ -117,6 +130,18 @@ Route::middleware(['auth', 'role:super-admin,admin,manager'])->prefix('admin')->
     Route::get('/audit-logs', [AdminOperationsController::class, 'auditLogs'])->name('audit-logs');
     Route::get('/settings', [AdminOperationsController::class, 'settings'])->name('settings');
     Route::post('/settings', [AdminOperationsController::class, 'updateSettings'])->name('settings.update');
+    Route::get('/website/home-header', [AdminOperationsController::class, 'homeHeader'])->name('website.home-header');
+    Route::post('/website/home-header', [AdminOperationsController::class, 'updateHomeHeader'])->name('website.home-header.update');
+    Route::get('/website/pages', [AdminOperationsController::class, 'websitePages'])->name('website.pages');
+    Route::post('/website/pages/{slug}', [AdminOperationsController::class, 'updateWebsitePage'])->name('website.pages.update');
+    Route::get('/website/blog', [AdminBlogController::class, 'index'])->name('website.blog');
+    Route::post('/website/blog', [AdminBlogController::class, 'store'])->name('website.blog.store');
+    Route::put('/website/blog/{blogPost}', [AdminBlogController::class, 'update'])->name('website.blog.update');
+    Route::delete('/website/blog/{blogPost}', [AdminBlogController::class, 'destroy'])->name('website.blog.destroy');
+    Route::get('/website/contact-messages', [AdminContactMessageController::class, 'index'])->name('website.contact-messages');
+    Route::patch('/website/contact-messages/{contactMessage}/read', [AdminContactMessageController::class, 'markRead'])->name('website.contact-messages.read');
+    Route::post('/website/contact-messages/{contactMessage}/reply', [AdminContactMessageController::class, 'reply'])->name('website.contact-messages.reply');
+    Route::delete('/website/contact-messages/{contactMessage}', [AdminContactMessageController::class, 'destroy'])->name('website.contact-messages.destroy');
 });
 
 Route::middleware('guest')->group(function (): void {

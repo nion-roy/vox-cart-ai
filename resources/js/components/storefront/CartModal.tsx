@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
-import axios from 'axios';
+import { extractApiError } from '@/services/apiClient';
+import { cartApi } from '@/services/cartApi';
 import {
     X,
     Trash2,
@@ -37,18 +38,12 @@ export function CartModal({ open, onClose }: CartModalProps) {
     const syncCartState = useCallback((nextCart: CartType) => {
         setCart(nextCart);
         setCouponCode(nextCart.coupon_code ?? '');
-        if (typeof window !== 'undefined' && typeof nextCart?.items_count === 'number') {
-            window.dispatchEvent(
-                new CustomEvent('voxcart:cart-updated', { detail: { items_count: nextCart.items_count } })
-            );
-        }
     }, []);
 
     const fetchCart = useCallback(async () => {
         setLoading(true);
         try {
-            const res = await axios.get('/cart-api');
-            const data: CartType = res.data?.data ?? res.data;
+            const data = await cartApi.fetch();
             setCart(data);
             setCouponCode(data.coupon_code ?? '');
         } catch {
@@ -75,13 +70,9 @@ export function CartModal({ open, onClose }: CartModalProps) {
     const updateQty = async (itemId: number, quantity: number) => {
         setUpdatingItemId(itemId);
         try {
-            const res = await axios.patch(`/cart-api/items/${itemId}`, { quantity });
-            syncCartState(res.data?.data ?? res.data);
+            syncCartState(await cartApi.updateItem(itemId, quantity));
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not update quantity.'
-                : 'Update failed.';
-            toast('Cart error', msg, 'error');
+            toast('Cart error', extractApiError(err, 'Could not update quantity.'), 'error');
         } finally {
             setUpdatingItemId(null);
         }
@@ -90,14 +81,10 @@ export function CartModal({ open, onClose }: CartModalProps) {
     const removeItem = async (itemId: number) => {
         setRemovingItemId(itemId);
         try {
-            const res = await axios.delete(`/cart-api/items/${itemId}`);
-            syncCartState(res.data?.data ?? res.data);
+            syncCartState(await cartApi.removeItem(itemId));
             toast('Removed', 'Item removed from cart.', 'info');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not remove item.'
-                : 'Could not remove item.';
-            toast('Cart error', msg, 'error');
+            toast('Cart error', extractApiError(err, 'Could not remove item.'), 'error');
         } finally {
             setRemovingItemId(null);
         }
@@ -108,14 +95,10 @@ export function CartModal({ open, onClose }: CartModalProps) {
         if (!couponCode.trim()) return;
         setCouponBusy(true);
         try {
-            const res = await axios.post('/cart-api/coupon', { coupon_code: couponCode });
-            syncCartState(res.data?.data ?? res.data);
+            syncCartState(await cartApi.applyCoupon(couponCode));
             toast('Coupon applied', 'Discount updated.', 'success');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Invalid coupon.'
-                : 'Invalid coupon.';
-            toast('Coupon error', msg, 'error');
+            toast('Coupon error', extractApiError(err, 'Invalid coupon.'), 'error');
         } finally {
             setCouponBusy(false);
         }
@@ -124,15 +107,11 @@ export function CartModal({ open, onClose }: CartModalProps) {
     const removeCoupon = async () => {
         setCouponBusy(true);
         try {
-            const res = await axios.delete('/cart-api/coupon');
-            syncCartState(res.data?.data ?? res.data);
+            syncCartState(await cartApi.removeCoupon());
             setCouponCode('');
             toast('Coupon removed', 'Coupon discount has been removed.', 'info');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not remove coupon.'
-                : 'Could not remove coupon.';
-            toast('Coupon error', msg, 'error');
+            toast('Coupon error', extractApiError(err, 'Could not remove coupon.'), 'error');
         } finally {
             setCouponBusy(false);
         }

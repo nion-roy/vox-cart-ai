@@ -205,3 +205,10 @@
         display: none !important;
     }
 }
+
+.jodit-popup,
+.jodit-dialog__box,
+.jodit-ui-tooltip {
+    z-index: 9999 !important;
+    pointer-events: auto !important;
+}

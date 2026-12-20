@@ -16,9 +16,11 @@ use App\Models\UserAddress;
 use App\Services\CartService;
 use App\Services\CatalogService;
 use App\Services\CheckoutService;
+use App\Services\InventoryService;
 use App\Services\OrderService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class ActionDispatcher
 {
@@ -27,8 +29,10 @@ class ActionDispatcher
         private readonly CartService $cartService,
         private readonly CheckoutService $checkoutService,
         private readonly OrderService $orderService,
+        private readonly InventoryService $inventoryService,
         private readonly ContextResolver $contextResolver,
         private readonly ConfirmationService $confirmationService,
+        private readonly KnowledgeRepository $knowledgeRepository,
     ) {}
 
     /**
@@ -51,9 +55,12 @@ class ActionDispatcher
 
         $result = match ($intent) {
             'search_products', 'recommend_products' => $this->handleSearch($validatedIntent, $params, $state, $isBangla),
-            'compare_products', 'get_product_details' => $this->handleProductLookup($conversation, $params, $state, $isBangla),
+            'find_similar_products' => $this->handleFindSimilarProducts($conversation, $params, $isBangla),
+            'compare_products' => $this->handleCompareProducts($conversation, $params, $state, $isBangla),
+            'get_product_details' => $this->handleProductLookup($conversation, $params, $state, $isBangla),
             'show_product_images' => $this->handleShowProductImages($conversation, $validatedIntent, $params, $state, $isBangla),
             'add_to_cart' => $this->handleAddToCart($conversation, $params, $user, $guestToken, $state, $isBangla),
+            'update_cart_quantity' => $this->handleUpdateCartQuantity($conversation, $params, $user, $guestToken, $isBangla),
             'remove_from_cart' => $this->handleRemoveFromCart($params, $user, $guestToken, $isBangla),
             'view_cart' => $this->handleViewCart($user, $guestToken, $isBangla),
             'apply_coupon' => $this->handleApplyCoupon($params, $user, $guestToken, $isBangla),
@@ -64,6 +71,7 @@ class ActionDispatcher
             'select_address' => $this->handleSelectAddress($user, $state, $isBangla),
             'get_order_status' => $this->handleOrderStatus($conversation, $user, $state, $isBangla),
             'get_order_history' => $this->handleOrderHistory($user, $state, $isBangla),
+            'get_refund_status' => $this->handleRefundStatus($conversation, $user, $isBangla),
             'cancel_order' => $this->handleCancelOrderConfirmation($conversation, $user, $guestToken, $isBangla),
             'ask_general_question' => $this->handleGeneralQuestion($validatedIntent, $params, $isBangla),
             'clarify_request' => [
@@ -138,6 +146,19 @@ class ActionDispatcher
                 'status' => 'executed',
                 'reply' => "Order {$updated->order_number} has been cancelled and stock restored.",
                 'data' => ['order_number' => $updated->order_number, 'status' => $updated->status],
+            ];
+        }
+
+        if ($intent === 'clear_cart') {
+            $cart = $this->cartService->resolveCart($user, $payload['guest_token'] ?? null);
+            foreach ($cart->items as $item) {
+                $this->cartService->removeItem($cart, $item, $user);
+            }
+
+            return [
+                'status' => 'executed',
+                'reply' => 'Your cart has been cleared.',
+                'data' => ['cart' => (new CartResource($this->cartService->resolveCart($user, $payload['guest_token'] ?? null)))->resolve()],
             ];
         }
 
@@ -260,6 +281,70 @@ class ActionDispatcher
         ];
     }
 
+    private function handleCompareProducts(AiConversation $conversation, array $params, array $state, bool $isBangla): array
+    {
+        $ids = array_values(array_unique(array_filter(
+            is_array($state['last_product_ids'] ?? null) ? $state['last_product_ids'] : []
+        )));
+
+        if (count($ids) < 2) {
+            return [
+                'status' => 'clarification_required',
+                'reply' => $isBangla
+                    ? 'তুলনা করার জন্য কমপক্ষে দুটি প্রোডাক্ট আগে দেখুন বা নাম বলুন।'
+                    : 'Please search or view at least two products first so I can compare them for you.',
+                'data' => [],
+            ];
+        }
+
+        $products = Product::query()
+            ->active()
+            ->with(['category:id,name', 'brand:id,name', 'inventories', 'variants' => fn ($q) => $q->active()->with('inventory')])
+            ->whereIn('id', array_slice($ids, 0, 2))
+            ->get()
+            ->sortBy(fn (Product $p) => array_search($p->id, $ids, true))
+            ->values();
+
+        if ($products->count() < 2) {
+            return [
+                'status' => 'clarification_required',
+                'reply' => $isBangla
+                    ? 'তুলনা করার মতো দুটি সক্রিয় প্রোডাক্ট পাওয়া যায়নি।'
+                    : 'Could not find two active products to compare.',
+                'data' => [],
+            ];
+        }
+
+        $first = $products->get(0);
+        $second = $products->get(1);
+
+        $formatItem = function (Product $p) use ($isBangla): string {
+            $price = number_format((float) $p->effective_price, 0);
+            $stock = $this->inventoryService->getAvailableStock($p->id, null);
+            $stockLabel = $stock > 0
+                ? ($isBangla ? 'স্টকে আছে' : 'In stock')
+                : ($isBangla ? 'স্টক নেই' : 'Out of stock');
+            $specs = is_array($p->specifications) && $p->specifications !== []
+                ? collect($p->specifications)->map(fn ($v, $k) => "{$k}: {$v}")->implode(', ')
+                : ($isBangla ? 'নির্দিষ্ট স্পেসিফিকেশন উল্লেখ নেই' : 'No detailed specs listed');
+
+            return "• {$p->name} — ৳{$price} | {$p->rating_avg}★ | {$stockLabel} | {$specs}";
+        };
+
+        $cheaper = (float) $first->effective_price <= (float) $second->effective_price ? $first : $second;
+        $higherRated = (float) $first->rating_avg >= (float) $second->rating_avg ? $first : $second;
+
+        $summary = $isBangla
+            ? "দুটি প্রোডাক্টের তুলনা:\n".$formatItem($first)."\n".$formatItem($second)."\n\n• কম দামের দিক থেকে সেরা: {$cheaper->name} (৳".number_format((float) $cheaper->effective_price, 0).")\n• রেটিংয়ের দিক থেকে সেরা: {$higherRated->name} ({$higherRated->rating_avg}★)"
+            : "Product Comparison:\n".$formatItem($first)."\n".$formatItem($second)."\n\n• Best for budget: {$cheaper->name} (৳".number_format((float) $cheaper->effective_price, 0).")\n• Highest rated: {$higherRated->name} ({$higherRated->rating_avg}★)";
+
+        return [
+            'status' => 'executed',
+            'reply' => $summary,
+            'data' => ['products' => ProductResource::collection($products)->resolve()],
+        ];
+    }
+
     private function handleProductLookup(AiConversation $conversation, array $params, array $state, bool $isBangla): array
     {
         $product = $this->contextResolver->resolveProduct($conversation, $params['reference'] ?? 'current');
@@ -278,6 +363,55 @@ class ActionDispatcher
             'inventories',
             'variants' => fn ($q) => $q->active()->with('inventory'),
         ]);
+
+        $attributeQuery = $params['attribute_query'] ?? null;
+        if (is_string($attributeQuery) && $attributeQuery !== '') {
+            $attrResult = $this->knowledgeRepository->queryProductAttribute($product, $attributeQuery);
+            if (! $attrResult['found']) {
+                return [
+                    'status' => 'executed',
+                    'reply' => $isBangla
+                        ? "দুঃখিত, {$product->name}-এর {$attributeQuery} সম্পর্কে নিশ্চিত তথ্য পাওয়া যাচ্ছে না।"
+                        : "Sorry, verified {$attributeQuery} information is not available for {$product->name}.",
+                    'data' => ['knowledge_source' => $attrResult['source']],
+                ];
+            }
+
+            return [
+                'status' => 'executed',
+                'reply' => $isBangla
+                    ? "{$product->name}-এর {$attributeQuery}: {$attrResult['value']}।"
+                    : "{$product->name} {$attributeQuery}: {$attrResult['value']}.",
+                'data' => ['knowledge_source' => $attrResult['source']],
+            ];
+        }
+
+        if (! empty($params['color'])) {
+            $requestedColor = mb_strtolower((string) $params['color']);
+            $matchedVariant = $product->variants->first(
+                fn ($v) => str_contains(mb_strtolower((string) $v->name), $requestedColor)
+            );
+            if ($matchedVariant) {
+                $vStock = $this->inventoryService->getAvailableStock($product->id, $matchedVariant->id);
+                $reply = $vStock > 0
+                    ? ($isBangla
+                        ? "হ্যাঁ, {$product->name}-এর {$matchedVariant->name} ভ্যারিয়েন্টটি স্টকে আছে (৳".number_format((float) $matchedVariant->effective_price, 0).')।'
+                        : "Yes, the {$matchedVariant->name} variant of {$product->name} is in stock at ৳".number_format((float) $matchedVariant->effective_price, 0).'.')
+                    : ($isBangla
+                        ? "দুঃখিত, {$product->name}-এর {$matchedVariant->name} ভ্যারিয়েন্টটি বর্তমানে স্টকে নেই।"
+                        : "Sorry, the {$matchedVariant->name} variant of {$product->name} is currently out of stock.");
+
+                return [
+                    'status' => 'executed',
+                    'reply' => $reply,
+                    'data' => [],
+                    'new_state' => [
+                        'last_focused_product_id' => $product->id,
+                        'last_focused_variant_id' => $matchedVariant->id,
+                    ],
+                ];
+            }
+        }
 
         $priceFormatted = number_format((float) $product->effective_price, 0);
 
@@ -438,7 +572,7 @@ class ActionDispatcher
         return $this->contextResolver->resolveProduct($conversation, (string) ($params['reference'] ?? 'current'));
     }
 
-    private function resolveDefaultVariantId(Product $product): ?int
+    private function resolveDefaultVariantId(Product $product, array $params = []): ?int
     {
         if ($product->product_type !== 'variable') {
             return null;
@@ -447,7 +581,23 @@ class ActionDispatcher
         $variants = $product->variants()
             ->active()
             ->with('inventory:id,product_id,product_variant_id,quantity,reserved_quantity')
-            ->get(['id', 'product_id']);
+            ->get(['id', 'product_id', 'name']);
+
+        $preferred = array_filter([
+            $params['variant'] ?? null,
+            $params['color'] ?? null,
+            $params['size'] ?? null,
+        ]);
+
+        if ($preferred !== []) {
+            foreach ($preferred as $needle) {
+                $needleLower = mb_strtolower((string) $needle);
+                $matched = $variants->first(fn ($v) => str_contains(mb_strtolower((string) $v->name), $needleLower));
+                if ($matched) {
+                    return $matched->id;
+                }
+            }
+        }
 
         $inStock = $variants->first(fn ($v) => $v->inventory && ($v->inventory->quantity - $v->inventory->reserved_quantity) > 0);
 
@@ -472,7 +622,21 @@ class ActionDispatcher
         }
 
         $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
-        $cart = $this->cartService->addItem($user, $guestToken, $product->id, $this->resolveDefaultVariantId($product), $qty);
+        $variantId = $this->resolveDefaultVariantId($product, $params) ?? ($state['last_focused_variant_id'] ?? null);
+
+        try {
+            $cart = $this->cartService->addItem($user, $guestToken, $product->id, $variantId, $qty);
+        } catch (ValidationException $e) {
+            $available = $this->inventoryService->getAvailableStock($product->id, $variantId);
+
+            return [
+                'status' => 'clarification_required',
+                'reply' => $isBangla
+                    ? "দুঃখিত, {$product->name}-এর বর্তমানে {$available}টি স্টকে আছে। আপনি কি {$available}টি নিতে চান?"
+                    : "Sorry, only {$available} unit(s) of {$product->name} are available in stock. Would you like to order {$available} instead?",
+                'data' => ['available_stock' => $available],
+            ];
+        }
 
         return [
             'status' => 'executed',
@@ -480,7 +644,102 @@ class ActionDispatcher
                 ? "{$product->name} ({$qty}টি) আপনার কার্টে যোগ করা হয়েছে।"
                 : "Added {$qty} × {$product->name} to your cart.",
             'data' => ['cart' => (new CartResource($cart))->resolve()],
-            'new_state' => ['last_focused_product_id' => $product->id],
+            'new_state' => [
+                'last_focused_product_id' => $product->id,
+                'last_focused_variant_id' => $variantId,
+            ],
+        ];
+    }
+
+    private function handleUpdateCartQuantity(
+        AiConversation $conversation,
+        array $params,
+        ?User $user,
+        ?string $guestToken,
+        bool $isBangla,
+    ): array {
+        $cart = $this->cartService->resolveCart($user, $guestToken);
+        $action = (string) ($params['quantity_action'] ?? 'set');
+
+        if ($action === 'clear') {
+            if ($cart->items->isEmpty()) {
+                return [
+                    'status' => 'executed',
+                    'reply' => $isBangla ? 'আপনার কার্ট ইতিমধ্যেই খালি।' : 'Your cart is already empty.',
+                    'data' => [],
+                ];
+            }
+
+            $confirmation = $this->confirmationService->create(
+                $conversation,
+                $user,
+                $guestToken,
+                'clear_cart',
+                ['guest_token' => $guestToken],
+            );
+
+            return [
+                'status' => 'confirmation_required',
+                'reply' => $isBangla
+                    ? 'আপনি কি নিশ্চিত যে আপনার কার্টের সব পণ্য সরাতে চান?'
+                    : 'Are you sure you want to remove all items from your cart?',
+                'confirmation' => [
+                    'token' => $confirmation->token,
+                    'intent' => 'clear_cart',
+                    'expires_at' => $confirmation->expires_at->toIso8601String(),
+                    'summary' => 'Clear shopping cart',
+                ],
+                'data' => [],
+            ];
+        }
+
+        $item = $this->contextResolver->resolveCartItem($cart, $params['reference'] ?? 'last');
+        if (! $item) {
+            return [
+                'status' => 'clarification_required',
+                'reply' => $isBangla ? 'আপনার কার্টে কোনো পণ্য নেই।' : 'Your cart is currently empty.',
+                'data' => [],
+            ];
+        }
+
+        $delta = max(1, min(20, (int) ($params['quantity'] ?? 1)));
+        $targetQty = match ($action) {
+            'increment' => $item->quantity + $delta,
+            'decrement' => max(0, $item->quantity - $delta),
+            default => $delta,
+        };
+
+        if ($targetQty === 0) {
+            $name = $item->product->name;
+            $updated = $this->cartService->removeItem($cart, $item, $user);
+
+            return [
+                'status' => 'executed',
+                'reply' => $isBangla ? "{$name} কার্ট থেকে সরানো হয়েছে।" : "Removed {$name} from your cart.",
+                'data' => ['cart' => (new CartResource($updated))->resolve()],
+            ];
+        }
+
+        try {
+            $updated = $this->cartService->updateItemQuantity($cart, $item, $targetQty, $user);
+        } catch (ValidationException $e) {
+            $available = $this->inventoryService->getAvailableStock($item->product_id, $item->product_variant_id);
+
+            return [
+                'status' => 'clarification_required',
+                'reply' => $isBangla
+                    ? "দুঃখিত, {$item->product->name}-এর মাত্র {$available}টি স্টকে আছে।"
+                    : "Sorry, only {$available} unit(s) of {$item->product->name} are available in stock.",
+                'data' => ['available_stock' => $available],
+            ];
+        }
+
+        return [
+            'status' => 'executed',
+            'reply' => $isBangla
+                ? "{$item->product->name}-এর পরিমাণ {$targetQty}টি করা হয়েছে।"
+                : "Updated {$item->product->name} quantity to {$targetQty}.",
+            'data' => ['cart' => (new CartResource($updated))->resolve()],
         ];
     }
 
@@ -539,6 +798,76 @@ class ActionDispatcher
             'status' => 'executed',
             'reply' => $isBangla ? 'কুপন প্রয়োগ করা হয়েছে।' : "Coupon {$code} applied to your cart.",
             'data' => ['cart' => (new CartResource($updated))->resolve()],
+        ];
+    }
+
+    private function handleFindSimilarProducts(AiConversation $conversation, array $params, bool $isBangla): array
+    {
+        $product = $this->contextResolver->resolveProduct($conversation, $params['reference'] ?? 'current');
+        if (! $product) {
+            return [
+                'status' => 'clarification_required',
+                'reply' => $isBangla ? 'কোন পণ্যের মতো আরেকটি পণ্য দেখতে চান?' : 'Which product would you like similar alternatives for?',
+                'data' => [],
+            ];
+        }
+
+        $similar = Product::query()
+            ->active()
+            ->where('id', '!=', $product->id)
+            ->when($product->category_id, fn ($q) => $q->where('category_id', $product->category_id))
+            ->orderByDesc('rating_avg')
+            ->limit(5)
+            ->get();
+
+        if ($similar->isEmpty()) {
+            return [
+                'status' => 'executed',
+                'reply' => $isBangla
+                    ? "দুঃখিত, {$product->name}-এর মতো অন্য কোনো সক্রিয় পণ্য এই মুহূর্তে পাওয়া যায়নি।"
+                    : "Sorry, no similar active products to {$product->name} were found right now.",
+                'data' => ['products' => []],
+            ];
+        }
+
+        return [
+            'status' => 'executed',
+            'reply' => $isBangla
+                ? "{$product->name}-এর মতো {$similar->count()}টি পণ্য পাওয়া গেছে।"
+                : "Found {$similar->count()} similar product(s) to {$product->name}.",
+            'data' => ['products' => ProductResource::collection($similar)->resolve()],
+            'new_state' => [
+                'last_product_ids' => $similar->pluck('id')->all(),
+                'last_focused_product_id' => $similar->first()->id,
+            ],
+        ];
+    }
+
+    private function handleRefundStatus(AiConversation $conversation, ?User $user, bool $isBangla): array
+    {
+        if (! $user) {
+            return [
+                'status' => 'denied',
+                'reply' => $isBangla ? 'রিফান্ড স্ট্যাটাস দেখতে অনুগ্রহ করে লগইন করুন।' : 'Please sign in to check your refund status.',
+                'data' => [],
+            ];
+        }
+
+        $order = $this->contextResolver->resolveOrder($conversation, $user);
+        if (! $order) {
+            return [
+                'status' => 'executed',
+                'reply' => $isBangla ? 'আপনার কোনো অর্ডার বা রিফান্ড রেকর্ড পাওয়া যায়নি।' : 'No order or refund record was found.',
+                'data' => [],
+            ];
+        }
+
+        return [
+            'status' => 'executed',
+            'reply' => $isBangla
+                ? "অর্ডার {$order->order_number}-এর পেমেন্ট অবস্থা: {$order->payment_status} এবং অর্ডার অবস্থা: {$order->status}।"
+                : "For order {$order->order_number}, payment status is {$order->payment_status} and order status is {$order->status}.",
+            'data' => ['order_number' => $order->order_number, 'payment_status' => $order->payment_status, 'status' => $order->status],
         ];
     }
 
@@ -662,7 +991,19 @@ class ActionDispatcher
             ];
         }
 
-        if (($params['topic'] ?? null) === 'coupon') {
+        $topic = (string) ($params['topic'] ?? '');
+        if ($topic !== '' && $topic !== 'coupon') {
+            $policyAnswer = $this->knowledgeRepository->answerPolicyQuestion($topic, $isBangla);
+            if ($policyAnswer !== null) {
+                return [
+                    'status' => 'executed',
+                    'reply' => $policyAnswer,
+                    'data' => ['knowledge_source' => 'KnowledgeRepository'],
+                ];
+            }
+        }
+
+        if ($topic === 'coupon') {
             return [
                 'status' => 'executed',
                 'reply' => $isBangla
@@ -1005,7 +1346,62 @@ class ActionDispatcher
             ],
         ];
 
-        $order = $this->checkoutService->placeOrder($user, $guestToken, $checkoutPayload);
+        // Re-verify live product prices and stock before placing order
+        foreach ($cart->items as $item) {
+            $liveProduct = Product::query()->active()->find($item->product_id);
+            if (! $liveProduct) {
+                return [
+                    'status' => 'clarification_required',
+                    'reply' => $isBangla
+                        ? "দুঃখিত, {$item->product->name} বর্তমানে আর পাওয়া যাচ্ছে না।"
+                        : "Sorry, {$item->product->name} is no longer available.",
+                    'data' => [],
+                ];
+            }
+
+            $livePrice = $item->product_variant_id && $item->variant
+                ? (float) $item->variant->effective_price
+                : (float) $liveProduct->effective_price;
+
+            if (abs($livePrice - (float) $item->unit_price) >= 0.01) {
+                $item->update([
+                    'unit_price' => $livePrice,
+                    'line_total' => round($livePrice * $item->quantity, 2),
+                ]);
+                $recalculated = $this->cartService->recalculate($cart, $user);
+
+                return [
+                    'status' => 'clarification_required',
+                    'reply' => $isBangla
+                        ? "{$liveProduct->name}-এর দাম পরিবর্তিত হয়ে এখন ৳".number_format($livePrice, 0)." হয়েছে (নতুন মোট: ৳".number_format((float) $recalculated->grand_total, 0).")। আপনি কি নতুন দামে অর্ডার কনফার্ম করতে চান?"
+                        : "The price of {$liveProduct->name} has updated to ৳".number_format($livePrice, 0)." (new total: ৳".number_format((float) $recalculated->grand_total, 0).'). Would you like to confirm at the new price?',
+                    'data' => ['cart' => (new CartResource($recalculated))->resolve()],
+                ];
+            }
+
+            $available = $this->inventoryService->getAvailableStock($item->product_id, $item->product_variant_id);
+            if (! $liveProduct->is_preorder && $item->quantity > $available) {
+                return [
+                    'status' => 'clarification_required',
+                    'reply' => $isBangla
+                        ? "দুঃখিত, {$liveProduct->name}-এর স্টক কমে এখন {$available}টি আছে। আপনি কি {$available}টি অর্ডার করতে চান?"
+                        : "Sorry, stock for {$liveProduct->name} changed and only {$available} unit(s) remain. Would you like to order {$available} instead?",
+                    'data' => ['available_stock' => $available],
+                ];
+            }
+        }
+
+        try {
+            $order = $this->checkoutService->placeOrder($user, $guestToken, $checkoutPayload);
+        } catch (ValidationException $e) {
+            return [
+                'status' => 'failed',
+                'reply' => $isBangla
+                    ? 'দুঃখিত, অর্ডার সম্পন্ন করা যায়নি: '.collect($e->errors())->flatten()->first()
+                    : 'Sorry, order could not be placed: '.collect($e->errors())->flatten()->first(),
+                'data' => [],
+            ];
+        }
         $itemsSummary = $order->items->map(fn ($i) => "{$i->product_name} × {$i->quantity}")->implode(', ');
         $totalFormatted = number_format((float) $order->grand_total, 0);
 

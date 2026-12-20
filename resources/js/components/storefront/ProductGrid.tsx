@@ -9,6 +9,7 @@ interface ProductGridProps {
     addingProductId?: number | null;
     viewMode?: 'grid' | 'list';
     columns?: 4 | 5 | 6;
+    loadingMoreCount?: number;
 }
 
 export function ProductGrid({
@@ -17,6 +18,7 @@ export function ProductGrid({
     addingProductId,
     viewMode = 'grid',
     columns = 5,
+    loadingMoreCount = 0,
 }: ProductGridProps) {
     if (products.length === 0) {
         return (
@@ -45,6 +47,38 @@ export function ProductGrid({
                     viewMode={viewMode}
                 />
             ))}
+            {loadingMoreCount > 0 &&
+                Array.from({ length: loadingMoreCount }).map((_, idx) =>
+                    viewMode === 'list' ? (
+                        <div
+                            key={`skeleton-${idx}`}
+                            aria-hidden="true"
+                            className="flex animate-pulse items-center gap-3 rounded-xl border border-border bg-card p-3"
+                        >
+                            <div className="h-20 w-20 shrink-0 rounded-lg bg-muted" />
+                            <div className="flex-1 space-y-2">
+                                <div className="h-3 w-20 rounded bg-muted" />
+                                <div className="h-4 w-2/3 rounded bg-muted" />
+                                <div className="h-4 w-24 rounded bg-muted" />
+                            </div>
+                            <div className="h-8 w-24 shrink-0 rounded-lg bg-muted" />
+                        </div>
+                    ) : (
+                        <div
+                            key={`skeleton-${idx}`}
+                            aria-hidden="true"
+                            className="flex animate-pulse flex-col overflow-hidden rounded-xl border border-border bg-card p-2.5"
+                        >
+                            <div className="aspect-square w-full rounded-lg bg-muted" />
+                            <div className="mt-2.5 space-y-2">
+                                <div className="h-2.5 w-16 rounded bg-muted" />
+                                <div className="h-3.5 w-4/5 rounded bg-muted" />
+                                <div className="h-4 w-20 rounded bg-muted" />
+                                <div className="mt-2 h-8 w-full rounded-lg bg-muted" />
+                            </div>
+                        </div>
+                    )
+                )}
         </div>
     );
 }

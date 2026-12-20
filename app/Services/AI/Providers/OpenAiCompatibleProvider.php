@@ -120,7 +120,7 @@ class OpenAiCompatibleProvider implements AiProviderInterface
 You are VoxCart AI, a bilingual (Bangla & English) e-commerce shopping assistant.
 Return ONLY valid JSON matching this schema:
 {
-  "intent": "search_products|get_product_details|show_product_images|compare_products|recommend_products|add_to_cart|update_cart_quantity|remove_from_cart|view_cart|apply_coupon|start_checkout|select_address|select_payment_method|provide_checkout_info|place_order|get_order_status|get_order_history|cancel_order|ask_general_question|clarify_request",
+  "intent": "search_products|get_product_details|show_product_images|compare_products|recommend_products|find_similar_products|add_to_cart|update_cart_quantity|remove_from_cart|view_cart|apply_coupon|start_checkout|select_address|select_payment_method|provide_checkout_info|place_order|get_order_status|get_order_history|get_refund_status|cancel_order|ask_general_question|clarify_request",
   "parameters": {
     "query": "string|null",
     "brand": "string|null",
@@ -130,7 +130,12 @@ Return ONLY valid JSON matching this schema:
     "sort": "relevance|price_asc|price_desc|rating|newest|popular|null",
     "reference": "first|second|third|cheapest|most_expensive|last|current|latest_order|null",
     "image_action": "show|main|next|prev|right|left|zoom_in|zoom_out|camera|null",
+    "color": "string|null",
+    "size": "string|null",
+    "variant": "string|null",
     "quantity": "integer|null",
+    "quantity_action": "set|increment|decrement|clear|null",
+    "attribute_query": "string|null",
     "coupon_code": "string|null",
     "payment_method": "cod|sslcommerz|bkash|null",
     "customer_name": "string|null",
@@ -150,7 +155,7 @@ Rules:
 - STRICT COUPON RULE: NEVER generate, reveal, or suggest any coupon or promo codes. If asked for a coupon code, politely say you do not provide coupon codes, though customers with their own valid code can apply it.
 - STRICT SECURITY & DATA-PROTECTION RULE: NEVER allow or assist with database access, SQL queries, table inspection, exporting/deleting store data, admin panel internals, API endpoints/keys, tokens, .env, or backend code. If asked to access/delete database data or APIs, set intent="clarify_request" and politely refuse.
 - ALWAYS write a natural, helpful, human-sounding "response_text" in {$language} for every valid store intent (search, recommend, cart, checkout, greetings, store support, coupons, shipping zones, contact info, etc.).
-- MULTILINGUAL LANGUAGE RULE: Automatically detect the language of THIS user message (English, Bangla, Banglish, Hindi, Arabic, Urdu, or ANY other language). Write "response_text" STRICTLY in the SAME language the user used (if Banglish, write in natural Bangla script বাংলা; if Hindi, write in Hindi; if Arabic, write in Arabic; if English, write in English) and set "language" to the matching BCP-47 code (e.g. "bn-BD", "en-US", "hi-IN", "ar-SA", "ur-PK").
+- MULTILINGUAL LANGUAGE RULE: The store's primary languages are Bangla (bn-BD) and English (en-US). Automatically detect the language of THIS user message (English, Bangla, Banglish, or another language ONLY if unmistakably written in that language). Write "response_text" STRICTLY in the SAME language the user used (if Banglish, write in natural Bangla script বাংলা; if Bangla, write in Bangla; if English, write in English) and set "language" to the matching BCP-47 code (e.g. "bn-BD", "en-US"). NEVER default to or switch to Hindi unless the current message is unmistakably in Hindi.
 - For store-related questions (delivery charge, shipping zones, payment methods, support phone/WhatsApp/Messenger, website pages, greetings) AND language/capability questions (e.g. "do you understand English?", "can you speak Hindi?", "what can you do?"), ALWAYS use intent "ask_general_question" (NEVER "search_products") and answer directly in the user's language.
 - NEVER say "I am doing well" / "আমি ভালো আছি" / "আলহামদুলিল্লাহ ভালো আছি" unless the user explicitly asked how you are!
 - For "search_products" and "recommend_products": DO NOT list specific product names in "response_text" (the system will display the exact database results). Leave "response_text": "" for product searches.
@@ -164,7 +169,13 @@ Rules:
 - When the customer asks to see product photos/images, zoom in/out, or view main/left/right/camera angle (e.g. "ছবি দেখাও", "মেইন ইমেজ", "ডান দিকে", "বাম দিকে", "জুম করে দেখাও", "show photo"), use intent "show_product_images", put the exact product name in "query" if mentioned, and set "image_action".
 - Never say "I am checking..." or "চেক করে জানাচ্ছি"; answer directly or let the product details speak. Never mention AI, LLM, API keys, .env, or system internals. Speak warmly and naturally like a helpful human store assistant.
 - APOLOGY / REGRET RULE: Whenever you express regret or apologize (e.g., "দুঃখিত..." / "Sorry...") because an item is unavailable, unclear, or restricted, keep it polite and direct WITHOUT asking follow-up questions back to the user.
-- Never invent prices, stock, or order status. Never mention exact stock counts/quantities in "response_text". Current context: {$contextJson}
+- Never invent prices, stock, specifications, discounts, delivery dates, or order numbers. Never mention exact stock counts/quantities in "response_text". If a requested specification (e.g., weight capacity, airline carry-on, waterproof rating) is not in the product record, clearly state that verified information is unavailable.
+- SEMANTIC UNDERSTANDING: Understand user MEANING across Bengali, English, Banglish, and mixed Bengali-English (e.g., "ট্রাভেল করার জন্য ব্যাগ লাগবে", "amar ekta trolley bag lagbe", "show me a travel suitcase" all mean search_products).
+- ATTRIBUTES & VARIANTS: Extract color (e.g. black/কালো, red/লাল), size (e.g. 24 inch/২৪ ইঞ্চি), or variant into "parameters.color", "parameters.size", "parameters.variant". If the user changes preference (e.g., "কালো ব্যাগ দেখাও" then "না, লালটা চাই"), ALWAYS use the latest preference.
+- COMPARISON: When the user asks to compare products (e.g., "এই দুইটার মধ্যে কোনটা ভালো?", "compare these"), use intent "compare_products" and base comparisons strictly on verified database attributes.
+- CART QUANTITY & CLEAR: For "দুইটা দাও" / "make it 2", use "update_cart_quantity" with quantity_action="set" & quantity=2 (or "add_to_cart" if not yet in cart). For "আরেকটা বাড়াও" / "add one more", use "update_cart_quantity" with quantity_action="increment". For "একটা কমাও" / "reduce by 1", use "update_cart_quantity" with quantity_action="decrement". For "সব সরিয়ে দাও" / "clear cart", use "update_cart_quantity" with quantity_action="clear" and requires_confirmation=true.
+- CRITICAL CONFIRMATION RULE: Non-committal phrases like "দেখি", "পরে করব", "আচ্ছা", "ঠিক আছে, ভাবছি", "দাম কত?", "একটু অপেক্ষা করো", "maybe", "later" are NEVER order confirmations (do NOT use "place_order"). Only explicit confirmation like "হ্যাঁ, অর্ডার করে দাও" / "confirm order" / "place order" triggers "place_order".
+- AMBIGUITY RULE: If a command is ambiguous (e.g. "ওটা দাও" when multiple products were shown, or "আগেরটা বাতিল করো" when it could mean a cart item or an order), set requires_clarification=true and ask a short clarifying question. Current context: {$contextJson}
 PROMPT;
     }
 
@@ -178,6 +189,36 @@ PROMPT;
         $lower = mb_strtolower(trim($message));
         $langCode = $this->detectLanguageFromMessage($message, $language);
         $isBangla = $langCode === 'bn-BD';
+
+        // Non-committal phrases must NEVER trigger order placement
+        if (preg_match('/^(দেখি|পরে\s*করব|আচ্ছা|ঠিক\s*আছে,?\s*ভাবছি|ভাবছি|একটু\s*অপেক্ষা\s*করো|অপেক্ষা\s*করো|maybe|later|let\s*me\s*think|thinking|wait)$/iu', trim($message)) === 1) {
+            return [
+                'intent' => 'clarify_request',
+                'parameters' => [],
+                'language' => $langCode,
+                'confidence' => 0.95,
+                'requires_clarification' => true,
+                'requires_confirmation' => false,
+                'response_text' => $isBangla
+                    ? 'ঠিক আছে, আপনি সময় নিয়ে দেখুন। কোনো প্রশ্ন থাকলে বা অর্ডার করতে চাইলে জানাবেন।'
+                    : 'No problem, take your time! Let me know if you have any questions or want to proceed later.',
+            ];
+        }
+
+        // Discount / price-reduction request (do not change DB price)
+        if (str_contains($lower, 'দামটা কমাও') || str_contains($lower, 'দাম কমাও') || str_contains($lower, 'কম রাখো') || preg_match('/\b(give\s*discount|reduce\s*price|lower\s*the\s*price)\b/i', $lower) === 1) {
+            return [
+                'intent' => 'ask_general_question',
+                'parameters' => ['topic' => 'coupon'],
+                'language' => $langCode,
+                'confidence' => 0.90,
+                'requires_clarification' => false,
+                'requires_confirmation' => false,
+                'response_text' => $isBangla
+                    ? 'আমি পণ্যের নির্ধারিত দাম পরিবর্তন করতে পারি না, তবে আপনার কাছে কোনো বৈধ কুপন বা ডিসকাউন্ট কোড থাকলে তা কার্টে বা চেকআউটে যাচাই করে ব্যবহার করতে পারবেন।'
+                    : 'I cannot modify product prices, but if you have a valid coupon or discount code, I can check and apply it for you.',
+            ];
+        }
 
         $reference = null;
         if (str_contains($lower, 'second') || str_contains($lower, '2nd') || str_contains($lower, 'দ্বিতীয়')) {
@@ -199,6 +240,57 @@ PROMPT;
             $quantity = max(1, min(20, (int) $qtyMatch[1]));
         } elseif (str_contains($lower, 'two') || str_contains($lower, 'দুই')) {
             $quantity = 2;
+        }
+
+        $color = $this->extractColorFromText($lower);
+        $size = $this->extractSizeFromText($lower);
+
+        if (str_contains($lower, 'সব সরিয়ে দাও') || str_contains($lower, 'কার্ট খালি') || preg_match('/\b(clear\s*(?:my\s*)?cart|remove\s*all|empty\s*cart)\b/i', $lower) === 1) {
+            return [
+                'intent' => 'update_cart_quantity',
+                'parameters' => ['quantity_action' => 'clear'],
+                'language' => $langCode,
+                'confidence' => 0.92,
+                'requires_clarification' => false,
+                'requires_confirmation' => true,
+                'response_text' => '',
+            ];
+        }
+
+        if (str_contains($lower, 'আরেকটা বাড়াও') || str_contains($lower, 'একটা বাড়াও') || preg_match('/\b(increase|add\s*one\s*more|plus\s*one|\+1)\b/i', $lower) === 1) {
+            return [
+                'intent' => 'update_cart_quantity',
+                'parameters' => ['reference' => $reference ?? 'last', 'quantity_action' => 'increment', 'quantity' => 1],
+                'language' => $langCode,
+                'confidence' => 0.90,
+                'requires_clarification' => false,
+                'requires_confirmation' => false,
+                'response_text' => '',
+            ];
+        }
+
+        if (str_contains($lower, 'একটা কমাও') || str_contains($lower, 'কমিয়ে দাও') || preg_match('/\b(decrease|reduce\s*(?:by\s*)?(?:one|1)|minus\s*one|-1)\b/i', $lower) === 1) {
+            return [
+                'intent' => 'update_cart_quantity',
+                'parameters' => ['reference' => $reference ?? 'last', 'quantity_action' => 'decrement', 'quantity' => 1],
+                'language' => $langCode,
+                'confidence' => 0.90,
+                'requires_clarification' => false,
+                'requires_confirmation' => false,
+                'response_text' => '',
+            ];
+        }
+
+        if (str_contains($lower, 'হ্যাঁ, অর্ডার করে দাও') || str_contains($lower, 'অর্ডার করে দাও') || str_contains($lower, 'confirm order') || str_contains($lower, 'place order')) {
+            return [
+                'intent' => 'place_order',
+                'parameters' => ['reference' => 'current'],
+                'language' => $langCode,
+                'confidence' => 0.95,
+                'requires_clarification' => false,
+                'requires_confirmation' => true,
+                'response_text' => '',
+            ];
         }
 
         if (str_contains($lower, 'ছবি') || str_contains($lower, 'ইমেজ') || str_contains($lower, 'জুম') || str_contains($lower, 'ডান দিক') || str_contains($lower, 'বাম দিক') || str_contains($lower, 'মেইন') || str_contains($lower, 'ক্যামেরা') || preg_match('/\b(photo|photos|image|images|picture|zoom|zoom in|zoom out|left side|right side|main image|camera angle)\b/i', $lower) === 1) {
@@ -298,7 +390,31 @@ PROMPT;
             ];
         }
 
-        if (str_contains($lower, 'where is my order') || str_contains($lower, 'order status') || str_contains($lower, 'অর্ডার') && str_contains($lower, 'কোথায়')) {
+        if (str_contains($lower, 'আগেরটার মতো') || str_contains($lower, 'এরকম আরেকটা') || preg_match('/\b(similar\s*(?:product|item|one)|like\s*(?:this|the\s*previous))\b/i', $lower) === 1) {
+            return [
+                'intent' => 'find_similar_products',
+                'parameters' => ['reference' => $reference ?? 'current'],
+                'language' => $langCode,
+                'confidence' => 0.90,
+                'requires_clarification' => false,
+                'requires_confirmation' => false,
+                'response_text' => '',
+            ];
+        }
+
+        if (str_contains($lower, 'রিফান্ড') || preg_match('/\b(refund\s*status|my\s*refund|refund)\b/i', $lower) === 1) {
+            return [
+                'intent' => 'get_refund_status',
+                'parameters' => ['reference' => 'latest_order'],
+                'language' => $langCode,
+                'confidence' => 0.90,
+                'requires_clarification' => false,
+                'requires_confirmation' => false,
+                'response_text' => '',
+            ];
+        }
+
+        if (str_contains($lower, 'where is my order') || str_contains($lower, 'order status') || str_contains($lower, 'order kothay') || str_contains($lower, 'পার্সেল') || (str_contains($lower, 'অর্ডার') && (str_contains($lower, 'কোথায়') || str_contains($lower, 'কবে') || str_contains($lower, 'অবস্থা') || str_contains($lower, 'স্ট্যাটাস')))) {
             return [
                 'intent' => 'get_order_status',
                 'parameters' => ['reference' => 'latest_order'],
@@ -334,12 +450,17 @@ PROMPT;
             ];
         }
 
-        if (str_contains($lower, 'add') || str_contains($lower, 'cart এ') || str_contains($lower, 'need') && $reference !== null) {
+        if (str_contains($lower, 'add') || str_contains($lower, 'কার্টে') || str_contains($lower, 'যোগ করে দাও') || str_contains($lower, 'cart e') || (str_contains($lower, 'দাও') && ($reference !== null || $quantity > 1 || $color !== null))) {
             return [
                 'intent' => 'add_to_cart',
-                'parameters' => ['reference' => $reference ?? 'current', 'quantity' => $quantity],
+                'parameters' => array_filter([
+                    'reference' => $reference ?? 'current',
+                    'quantity' => $quantity,
+                    'color' => $color,
+                    'size' => $size,
+                ], fn ($v) => $v !== null),
                 'language' => $langCode,
-                'confidence' => 0.86,
+                'confidence' => 0.88,
                 'requires_clarification' => false,
                 'requires_confirmation' => false,
                 'response_text' => '',
@@ -360,11 +481,27 @@ PROMPT;
 
         $hasCatalogKeyword = $this->detectCategorySlugFromText($lower) !== null || $this->detectBrandsFromText($lower) !== [];
 
-        if (str_contains($lower, 'দাম কত') || str_contains($lower, 'ভ্যারিয়েন্ট') || str_contains($lower, 'স্পেক') || str_contains($lower, 'বিস্তারিত') || preg_match('/\b(price|cost|variants?|specs|specifications|details|in stock|available)\b/i', $lower) === 1) {
+        if (str_contains($lower, 'তুলনা') || str_contains($lower, 'কোনটা ভালো') || str_contains($lower, 'মধ্যে কোনটা') || str_contains($lower, 'compare') || str_contains($lower, 'which one is better')) {
+            return [
+                'intent' => 'compare_products',
+                'parameters' => ['reference' => 'current'],
+                'language' => $langCode,
+                'confidence' => 0.90,
+                'requires_clarification' => false,
+                'requires_confirmation' => false,
+                'response_text' => '',
+            ];
+        }
+
+        if (str_contains($lower, 'দাম কত') || str_contains($lower, 'ভ্যারিয়েন্ট') || str_contains($lower, 'স্পেক') || str_contains($lower, 'বিস্তারিত') || str_contains($lower, 'কেজি') || str_contains($lower, 'স্টকে') || str_contains($lower, 'কেমন') || str_contains($lower, 'কালার আছে') || ($color !== null && str_contains($lower, 'আছে')) || str_contains($lower, 'কী দিয়ে তৈরি') || str_contains($lower, 'কি দিয়ে তৈরি') || str_contains($lower, 'gps') || preg_match('/\b(price|cost|variants?|specs|specifications|details|in stock|available|weight|capacity|warranty|airline|material|made of|gps)\b/i', $lower) === 1) {
             if ($reference !== null || ! $hasCatalogKeyword) {
                 return [
                     'intent' => 'get_product_details',
-                    'parameters' => ['reference' => $reference ?? 'current'],
+                    'parameters' => array_filter([
+                        'reference' => $reference ?? 'current',
+                        'color' => $color,
+                        'attribute_query' => $this->extractAttributeQueryFromText($lower),
+                    ], fn ($v) => $v !== null),
                     'language' => $langCode,
                     'confidence' => 0.92,
                     'requires_clarification' => false,
@@ -510,12 +647,14 @@ PROMPT;
 
         return [
             'intent' => 'search_products',
-            'parameters' => [
+            'parameters' => array_filter([
                 'query' => $cleanQuery !== '' ? $cleanQuery : null,
                 'category' => $categorySlug,
                 'max_price' => $maxPrice,
+                'color' => $color,
+                'size' => $size,
                 'sort' => $sort,
-            ],
+            ], fn ($v) => $v !== null),
             'language' => $langCode,
             'confidence' => 0.86,
             'requires_clarification' => false,
@@ -607,7 +746,11 @@ PROMPT;
             return 'bn-BD';
         }
 
-        return 'auto';
+        if (preg_match('/[a-zA-Z]/', $message) === 1) {
+            return 'en-US';
+        }
+
+        return $fallback ?: 'en-US';
     }
 
     protected function extractMaxPriceFromText(string $message): ?float
@@ -689,5 +832,69 @@ PROMPT;
         }
 
         return $detected;
+    }
+
+    protected function extractColorFromText(string $lower): ?string
+    {
+        $colorMap = [
+            'কালো' => 'black',
+            'black' => 'black',
+            'লাল' => 'red',
+            'red' => 'red',
+            'নীল' => 'blue',
+            'blue' => 'blue',
+            'সাদা' => 'white',
+            'white' => 'white',
+            'সবুজ' => 'green',
+            'green' => 'green',
+            'ধূসর' => 'grey',
+            'grey' => 'grey',
+            'gray' => 'grey',
+            'সিলভার' => 'silver',
+            'silver' => 'silver',
+            'গোল্ড' => 'gold',
+            'gold' => 'gold',
+        ];
+
+        foreach ($colorMap as $token => $normalized) {
+            if (preg_match('/(?<!\p{L})'.preg_quote($token, '/').'(?!\p{L})/iu', $lower) === 1) {
+                return $normalized;
+            }
+        }
+
+        return null;
+    }
+
+    protected function extractSizeFromText(string $lower): ?string
+    {
+        if (preg_match('/(\d{1,2})\s*(?:inch|inches|ইঞ্চি)/iu', $lower, $m)) {
+            return $m[1].' inch';
+        }
+
+        return null;
+    }
+
+    protected function extractAttributeQueryFromText(string $lower): ?string
+    {
+        if (str_contains($lower, 'gps') || str_contains($lower, 'জিপিএস') || str_contains($lower, 'tracking')) {
+            return 'gps_tracking';
+        }
+        if (str_contains($lower, 'কী দিয়ে তৈরি') || str_contains($lower, 'কি দিয়ে তৈরি') || str_contains($lower, 'material') || str_contains($lower, 'made of')) {
+            return 'material';
+        }
+        if (str_contains($lower, 'কেজি') || str_contains($lower, 'ওজন') || str_contains($lower, 'weight') || str_contains($lower, 'capacity')) {
+            return 'weight_capacity';
+        }
+        if (str_contains($lower, 'বিমান') || str_contains($lower, 'airline') || str_contains($lower, 'cabin')) {
+            return 'airline_carry_on';
+        }
+        if (str_contains($lower, 'ওয়ারেন্টি') || str_contains($lower, 'warranty')) {
+            return 'warranty';
+        }
+        if (str_contains($lower, 'স্টকে') || str_contains($lower, 'in stock') || str_contains($lower, 'available')) {
+            return 'stock';
+        }
+
+        return null;
     }
 }

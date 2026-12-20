@@ -32,6 +32,7 @@ export function useSpeech(defaultLanguage = 'en-US') {
     const silenceTimerRef = useRef<number | null>(null);
     const maxTimerRef = useRef<number | null>(null);
     const audioContextRef = useRef<AudioContext | null>(null);
+    const abortedStartRef = useRef(false);
 
     const mediaSupported =
         typeof window !== 'undefined' &&
@@ -66,6 +67,7 @@ export function useSpeech(defaultLanguage = 'en-US') {
     }, []);
 
     const stopListening = useCallback(() => {
+        abortedStartRef.current = true;
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
             mediaRecorderRef.current.stop();
         }
@@ -110,7 +112,10 @@ export function useSpeech(defaultLanguage = 'en-US') {
     );
 
     const startListening = useCallback(
-        async (onFinalTranscript: (text: string) => void) => {
+        async (onFinalTranscript: (text: string) => void, options?: { holdToTalk?: boolean }) => {
+            const holdToTalk = Boolean(options?.holdToTalk);
+            abortedStartRef.current = false;
+
             if (typeof window !== 'undefined' && !window.isSecureContext) {
                 const msg =
                     'Voice input requires HTTPS (or localhost). Use HTTPS or type below.';
@@ -133,6 +138,11 @@ export function useSpeech(defaultLanguage = 'en-US') {
 
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                if (abortedStartRef.current) {
+                    stream.getTracks().forEach((track) => track.stop());
+                    setListening(false);
+                    return;
+                }
                 mediaStreamRef.current = stream;
 
                 const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -170,6 +180,7 @@ export function useSpeech(defaultLanguage = 'en-US') {
                         const formData = new FormData();
                         const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
                         formData.append('audio', blob, `voice.${ext}`);
+                        formData.append('language', language);
                         const res = await axios.post<{ text?: string }>('/api/v1/voice/transcribe', formData, {
                             headers: { 'Content-Type': 'multipart/form-data' },
                         });
@@ -186,57 +197,59 @@ export function useSpeech(defaultLanguage = 'en-US') {
                     }
                 };
 
-                recorder.start(250);
+                recorder.start(150);
                 setListening(true);
 
-                // Auto-stop after ~1.6s of silence once speech starts (max 15s)
-                try {
-                    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-                    if (AudioCtx) {
-                        const ctx = new AudioCtx();
-                        audioContextRef.current = ctx;
-                        const source = ctx.createMediaStreamSource(stream);
-                        const analyser = ctx.createAnalyser();
-                        analyser.fftSize = 512;
-                        source.connect(analyser);
+                // Auto-stop after ~1.6s of silence only in tap-to-talk mode (not hold-to-talk)
+                if (!holdToTalk) {
+                    try {
+                        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+                        if (AudioCtx) {
+                            const ctx = new AudioCtx();
+                            audioContextRef.current = ctx;
+                            const source = ctx.createMediaStreamSource(stream);
+                            const analyser = ctx.createAnalyser();
+                            analyser.fftSize = 512;
+                            source.connect(analyser);
 
-                        const dataArray = new Uint8Array(analyser.frequencyBinCount);
-                        let spokeAtLeastOnce = false;
-                        let lastSpeechAt = Date.now();
+                            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+                            let spokeAtLeastOnce = false;
+                            let lastSpeechAt = Date.now();
 
-                        silenceTimerRef.current = window.setInterval(() => {
-                            analyser.getByteFrequencyData(dataArray);
-                            let sum = 0;
-                            for (let i = 0; i < dataArray.length; i += 1) {
-                                sum += dataArray[i];
-                            }
-                            const avg = sum / dataArray.length;
-                            if (avg > 10) {
-                                spokeAtLeastOnce = true;
-                                lastSpeechAt = Date.now();
-                            } else if (spokeAtLeastOnce && Date.now() - lastSpeechAt > 1600) {
-                                if (recorder.state !== 'inactive') {
-                                    recorder.stop();
+                            silenceTimerRef.current = window.setInterval(() => {
+                                analyser.getByteFrequencyData(dataArray);
+                                let sum = 0;
+                                for (let i = 0; i < dataArray.length; i += 1) {
+                                    sum += dataArray[i];
                                 }
-                            }
-                        }, 150);
+                                const avg = sum / dataArray.length;
+                                if (avg > 10) {
+                                    spokeAtLeastOnce = true;
+                                    lastSpeechAt = Date.now();
+                                } else if (spokeAtLeastOnce && Date.now() - lastSpeechAt > 1600) {
+                                    if (recorder.state !== 'inactive') {
+                                        recorder.stop();
+                                    }
+                                }
+                            }, 150);
+                        }
+                    } catch {
+                        // Ignore AudioContext errors; user can tap mic to stop or wait maxTimer
                     }
-                } catch {
-                    // Ignore AudioContext errors; user can tap mic to stop or wait maxTimer
                 }
 
                 maxTimerRef.current = window.setTimeout(() => {
                     if (recorder.state !== 'inactive') {
                         recorder.stop();
                     }
-                }, 15000);
+                }, holdToTalk ? 60000 : 15000);
             } catch {
                 setListening(false);
                 cleanupAudio();
                 setError('Microphone permission denied or unavailable. Please allow mic access or type below.');
             }
         },
-        [cleanupAudio, mediaSupported, speechSupported, startLegacyRecognition]
+        [cleanupAudio, language, mediaSupported, speechSupported, startLegacyRecognition]
     );
 
     const speak = useCallback(

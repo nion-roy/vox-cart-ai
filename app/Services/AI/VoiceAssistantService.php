@@ -23,6 +23,7 @@ class VoiceAssistantService
         private readonly ConfirmationService $confirmationService,
         private readonly AiMemoryService $memoryService,
         private readonly VoiceSecurityGuard $securityGuard,
+        private readonly KnowledgeRepository $knowledgeRepository,
     ) {}
 
     public function resolveConversation(?User $user, ?string $guestToken, string $language = 'en-US'): AiConversation
@@ -123,7 +124,7 @@ class VoiceAssistantService
             && ! empty($draft['city']);
 
         $lowerMsg = mb_strtolower(trim($message));
-        $isQuickConfirm = preg_match('/^(confirm|confirm order|place order|yes|ok|okay|done|sure|proceed|হ্যাঁ|জি|ঠিক আছে|কনফার্ম|অর্ডার করো|অর্ডার করুন|কনফার্ম করো)$/iu', $lowerMsg) === 1;
+        $isQuickConfirm = preg_match('/^(confirm|confirm order|place order|হ্যাঁ,?\s*অর্ডার\s*(?:করে\s*)?দাও|হ্যাঁ\s*অর্ডার\s*করো|অর্ডার\s*করো|অর্ডার\s*করুন|অর্ডার\s*কনফার্ম\s*করো|কনফার্ম\s*করো|কনফার্ম)$/iu', $lowerMsg) === 1;
 
         $isControlCommand = preg_match('/\b(show|search|find|cancel|confirm order|place order|checkout|remove|view cart|new chat)\b/iu', $lowerMsg) === 1
             || str_contains($lowerMsg, 'দেখাও')
@@ -270,6 +271,7 @@ class VoiceAssistantService
                     'Blog' => '/blog',
                 ],
             ]);
+            $contextForAi['store_knowledge'] = $this->knowledgeRepository->getBusinessKnowledge();
             $memoryNotes = $this->memoryService->getRecentMemoryForConversation($conversation, 6);
             if ($memoryNotes !== []) {
                 $contextForAi['memory_notes'] = $memoryNotes;
@@ -367,13 +369,13 @@ class VoiceAssistantService
         ];
     }
 
-    public function transcribeAudio(string $audioBytes, string $mimeType): string
+    public function transcribeAudio(string $audioBytes, string $mimeType, string $languageHint = 'bn-BD'): string
     {
         if ($audioBytes === '' || ! method_exists($this->provider, 'transcribeAudio')) {
             return '';
         }
 
-        return $this->provider->transcribeAudio($audioBytes, $mimeType);
+        return $this->provider->transcribeAudio($audioBytes, $mimeType, $languageHint);
     }
 
     /**

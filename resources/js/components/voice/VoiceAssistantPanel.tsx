@@ -75,12 +75,14 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
     const [inputText, setInputText] = useState('');
     const [loading, setLoading] = useState(false);
     const [resetting, setResetting] = useState(false);
+    const [isHoldingMic, setIsHoldingMic] = useState(false);
     const [isMobile, setIsMobile] = useState<boolean>(() =>
         typeof window !== 'undefined' ? window.innerWidth < 640 : false
     );
     const [mobileViewportStyle, setMobileViewportStyle] = useState<React.CSSProperties>({});
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const isPointerDownRef = useRef(false);
     useLockBodyScroll(open && isMobile);
 
     useEffect(() => {
@@ -484,7 +486,11 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
 
                 {(listening || transcript) && (
                     <div className="rounded-xl bg-indigo-50 p-3 text-xs font-medium text-indigo-700">
-                        {listening ? `Listening... ${transcript || 'Speak now'}` : transcript}
+                        {listening
+                            ? isHoldingMic
+                                ? 'Listening... Release to send'
+                                : `Listening... ${transcript || 'Speak now'}`
+                            : transcript}
                     </div>
                 )}
                 {error && <div className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{error}</div>}
@@ -507,10 +513,42 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                         type="button"
                         variant={listening ? 'destructive' : 'outline'}
                         size="icon"
-                        className="shrink-0"
-                        disabled={!speechSupported}
-                        onClick={() => (listening ? stopListening() : startListening((text) => sendMessage(text)))}
-                        title={speechSupported ? 'Voice input' : 'Speech recognition unavailable in this browser'}
+                        className={`shrink-0 touch-none select-none ${listening ? 'animate-pulse ring-2 ring-destructive/40' : ''}`}
+                        disabled={!speechSupported || loading}
+                        onContextMenu={(e) => e.preventDefault()}
+                        onPointerDown={(e) => {
+                            if (!speechSupported || loading) return;
+                            e.preventDefault();
+                            try {
+                                e.currentTarget.setPointerCapture(e.pointerId);
+                            } catch {
+                                // ignore capture errors on unsupported elements
+                            }
+                            isPointerDownRef.current = true;
+                            setIsHoldingMic(true);
+                            startListening((text) => sendMessage(text), { holdToTalk: true });
+                        }}
+                        onPointerUp={(e) => {
+                            if (!isPointerDownRef.current) return;
+                            isPointerDownRef.current = false;
+                            setIsHoldingMic(false);
+                            try {
+                                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                                    e.currentTarget.releasePointerCapture(e.pointerId);
+                                }
+                            } catch {
+                                // ignore
+                            }
+                            stopListening();
+                        }}
+                        onPointerCancel={() => {
+                            if (!isPointerDownRef.current) return;
+                            isPointerDownRef.current = false;
+                            setIsHoldingMic(false);
+                            stopListening();
+                        }}
+                        title={speechSupported ? 'Hold to speak, release to send' : 'Speech recognition unavailable in this browser'}
+                        aria-label="Hold to speak"
                     >
                         {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                     </Button>

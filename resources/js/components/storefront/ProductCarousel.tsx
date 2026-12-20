@@ -82,7 +82,7 @@ export function ProductCarousel({ title, products }: ProductCarouselProps) {
                 {products.map((item) => (
                     <div
                         key={item.id}
-                        className="w-[47.5%] shrink-0 snap-start sm:w-[31.5%] lg:w-[23.8%]"
+                        className="w-[47.5%] shrink-0 snap-start sm:w-[31.5%] lg:w-[calc((100%-4rem)/5)]"
                     >
                         <ProductCard product={item} />
                     </div>

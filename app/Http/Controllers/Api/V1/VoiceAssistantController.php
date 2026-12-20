@@ -37,15 +37,17 @@ class VoiceAssistantController extends Controller
 
     public function transcribe(Request $request): JsonResponse
     {
-        $request->validate([
+        $validated = $request->validate([
             'audio' => ['required', 'file', 'max:10240'],
+            'language' => ['sometimes', 'string', 'max:20'],
         ]);
 
         $file = $request->file('audio');
         $bytes = file_get_contents($file->getRealPath());
         $mimeType = $file->getMimeType() ?: 'audio/webm';
+        $languageHint = $validated['language'] ?? config('ai.voice.default_language', 'bn-BD');
 
-        $text = $this->voiceService->transcribeAudio($bytes ?: '', $mimeType);
+        $text = $this->voiceService->transcribeAudio($bytes ?: '', $mimeType, $languageHint);
 
         return response()->json([
             'text' => $text,

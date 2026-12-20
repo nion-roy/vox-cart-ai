@@ -9,6 +9,7 @@ use App\Models\ProductVariant;
 use App\Models\ShippingMethod;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -342,6 +343,41 @@ class CartService
 
         $guestCart->delete();
         $this->recalculate($userCart, $userCart->user);
+    }
+
+    /**
+     * @return array{cart: Cart, shippingMethods: \Illuminate\Database\Eloquent\Collection<int, ShippingMethod>, addresses: \Illuminate\Database\Eloquent\Collection<int, \App\Models\UserAddress>|array<int, never>}
+     */
+    public function getCheckoutContext(Cart $cart, ?User $user): array
+    {
+        $shippingMethods = Cache::remember(
+            'catalog.shipping_methods',
+            300,
+            fn () => ShippingMethod::query()->active()->get(['id', 'name', 'code', 'charge', 'estimated_days'])
+        );
+
+        if ($shippingMethods->isNotEmpty() && (float) $cart->shipping_charge <= 0) {
+            $cart = $this->updateShippingMethod($cart, $shippingMethods->first()->id, $user);
+        }
+
+        $addresses = $user?->addresses()->get([
+            'id',
+            'user_id',
+            'label',
+            'recipient_name',
+            'phone',
+            'address_line_1',
+            'area',
+            'district',
+            'city',
+            'is_default_shipping',
+        ]) ?? [];
+
+        return [
+            'cart' => $cart,
+            'shippingMethods' => $shippingMethods,
+            'addresses' => $addresses,
+        ];
     }
 
     private function loadCartRelations(Cart $cart): Cart

@@ -12,6 +12,8 @@ import {
     X,
     ChevronDown,
     ChevronUp,
+    RotateCcw,
+    Check,
 } from 'lucide-react';
 import { AppLayout } from '@/Layouts/AppLayout';
 import { ProductGrid, ProductGridSkeleton } from '@/components/storefront/ProductGrid';
@@ -564,15 +566,11 @@ export default function Catalog({ products, categories = [], brands = [], filter
                             />
                         ) : (
                             <>
-                                <ProductGrid products={items} viewMode={viewMode} />
-                                {loadingMore && (
-                                    <div className="mt-2.5">
-                                        <ProductGridSkeleton
-                                            count={Math.min(5, Math.max(1, totalItems - items.length))}
-                                            viewMode={viewMode}
-                                        />
-                                    </div>
-                                )}
+                                <ProductGrid
+                                    products={items}
+                                    viewMode={viewMode}
+                                    loadingMoreCount={loadingMore ? Math.min(5, Math.max(1, totalItems - items.length)) : 0}
+                                />
                             </>
                         )}
 
@@ -704,17 +702,19 @@ export default function Catalog({ products, categories = [], brands = [], filter
                             </div>
 
                             <div className="mt-6 flex gap-3">
-                                <Button type="button" variant="outline" className="flex-1" onClick={clearFilters}>
+                                <Button type="button" variant="outline" className="flex-1 gap-1.5" onClick={clearFilters}>
+                                    <RotateCcw className="h-4 w-4" />
                                     Clear All
                                 </Button>
                                 <Button
                                     type="button"
-                                    className="flex-1"
+                                    className="flex-1 gap-1.5"
                                     onClick={() => {
                                         setMobileFiltersOpen(false);
                                         applyFilters({ page: 1 });
                                     }}
                                 >
+                                    <Check className="h-4 w-4" />
                                     Apply Filters
                                 </Button>
                             </div>

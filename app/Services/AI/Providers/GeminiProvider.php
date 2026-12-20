@@ -148,7 +148,7 @@ class GeminiProvider extends OpenAiCompatibleProvider
 
             if ($detectedLanguage !== 'auto') {
                 $decoded['language'] = $detectedLanguage;
-            } elseif (empty($decoded['language'])) {
+            } elseif (empty($decoded['language']) || $decoded['language'] === 'auto') {
                 $decoded['language'] = 'en-US';
             }
 
@@ -168,7 +168,7 @@ class GeminiProvider extends OpenAiCompatibleProvider
         }
     }
 
-    public function transcribeAudio(string $audioBytes, string $mimeType): string
+    public function transcribeAudio(string $audioBytes, string $mimeType, string $languageHint = 'bn-BD'): string
     {
         $apiKey = (string) config('ai.api_key');
         if (! $apiKey || $audioBytes === '') {
@@ -179,13 +179,17 @@ class GeminiProvider extends OpenAiCompatibleProvider
         $modelsToTry = array_values(array_unique([$model, 'gemini-2.5-flash-lite', 'gemini-2.0-flash']));
         $cleanMime = explode(';', $mimeType)[0] ?: 'audio/webm';
 
+        $preferredHint = str_starts_with($languageHint, 'bn')
+            ? 'Bangla (বাংলা) or English'
+            : 'English or Bangla (বাংলা)';
+
         $payload = [
             'contents' => [
                 [
                     'role' => 'user',
                     'parts' => [
                         [
-                            'text' => 'Transcribe the exact spoken words in this audio into text using the exact native script of the language spoken (English in Latin script, Bangla in বাংলা script, Hindi in देवनागरी script, Arabic in العربية script, Urdu in اردو script, Russian in Кириллица script, etc.). Do NOT translate or transliterate into another script. If the audio is silent or unintelligible, return an empty string. Return ONLY the transcribed text, nothing else.',
+                            'text' => "This audio is from a Bangladeshi e-commerce voice assistant whose primary languages are {$preferredHint}. Transcribe the exact spoken words into text. Write Bangla speech in Bangla script (বাংলা) and English speech in English (Latin script). IMPORTANT: Do NOT transcribe Bangla or South Asian accented speech as Hindi/Devanagari (देवनागरी) unless the speaker is unmistakably speaking pure Hindi. Do NOT translate. If the audio is silent or unintelligible, return an empty string. Return ONLY the transcribed text, nothing else.",
                         ],
                         [
                             'inlineData' => [

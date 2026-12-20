@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from '@inertiajs/react';
-import axios from 'axios';
+import { extractApiError } from '@/services/apiClient';
+import { cartApi } from '@/services/cartApi';
 import {
     Trash2,
     ArrowRight,
@@ -31,25 +32,12 @@ export default function Cart({ cart: initialCart }: CartProps) {
     const [couponBusy, setCouponBusy] = useState(false);
     const { toast } = useToast();
 
-    const syncCartState = (nextCart: CartType) => {
-        setCart(nextCart);
-        if (typeof window !== 'undefined' && typeof nextCart?.items_count === 'number') {
-            window.dispatchEvent(
-                new CustomEvent('voxcart:cart-updated', { detail: { items_count: nextCart.items_count } })
-            );
-        }
-    };
-
     const updateQty = async (itemId: number, quantity: number) => {
         setUpdatingItemId(itemId);
         try {
-            const res = await axios.patch(`/cart-api/items/${itemId}`, { quantity });
-            syncCartState(res.data.data ?? res.data);
+            setCart(await cartApi.updateItem(itemId, quantity));
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not update quantity.'
-                : 'Update failed.';
-            toast('Cart error', msg, 'error');
+            toast('Cart error', extractApiError(err, 'Could not update quantity.'), 'error');
         } finally {
             setUpdatingItemId(null);
         }
@@ -58,14 +46,10 @@ export default function Cart({ cart: initialCart }: CartProps) {
     const removeItem = async (itemId: number) => {
         setRemovingItemId(itemId);
         try {
-            const res = await axios.delete(`/cart-api/items/${itemId}`);
-            syncCartState(res.data.data ?? res.data);
+            setCart(await cartApi.removeItem(itemId));
             toast('Removed', 'Item removed from cart.', 'info');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not remove item.'
-                : 'Could not remove item.';
-            toast('Cart error', msg, 'error');
+            toast('Cart error', extractApiError(err, 'Could not remove item.'), 'error');
         } finally {
             setRemovingItemId(null);
         }
@@ -76,14 +60,10 @@ export default function Cart({ cart: initialCart }: CartProps) {
         if (!couponCode.trim()) return;
         setCouponBusy(true);
         try {
-            const res = await axios.post('/cart-api/coupon', { coupon_code: couponCode });
-            syncCartState(res.data.data ?? res.data);
+            setCart(await cartApi.applyCoupon(couponCode));
             toast('Coupon applied', 'Discount updated.', 'success');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Invalid coupon.'
-                : 'Invalid coupon.';
-            toast('Coupon error', msg, 'error');
+            toast('Coupon error', extractApiError(err, 'Invalid coupon.'), 'error');
         } finally {
             setCouponBusy(false);
         }
@@ -92,15 +72,11 @@ export default function Cart({ cart: initialCart }: CartProps) {
     const removeCoupon = async () => {
         setCouponBusy(true);
         try {
-            const res = await axios.delete('/cart-api/coupon');
-            syncCartState(res.data.data ?? res.data);
+            setCart(await cartApi.removeCoupon());
             setCouponCode('');
             toast('Coupon removed', 'Coupon discount has been removed.', 'info');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not remove coupon.'
-                : 'Could not remove coupon.';
-            toast('Coupon error', msg, 'error');
+            toast('Coupon error', extractApiError(err, 'Could not remove coupon.'), 'error');
         } finally {
             setCouponBusy(false);
         }

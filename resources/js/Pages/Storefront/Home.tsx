@@ -15,11 +15,41 @@ import { Button } from '@/components/ui/button';
 import { ProductGrid } from '@/components/storefront/ProductGrid';
 import type { CategorySummary, Product } from '@/types';
 
+interface HeroSlideConfig {
+    badge: string;
+    title: string;
+    subtitle: string;
+    ctaLabel: string;
+    ctaHref: string;
+    secondaryVoice: boolean;
+    gradient: string;
+    productSource?: string;
+}
+
+interface PromoCardConfig {
+    mode?: 'text' | 'image' | 'video';
+    mediaUrl?: string;
+    badge: string;
+    title: string;
+    subtitle?: string;
+    href?: string;
+    highlights?: string[];
+}
+
+interface HeroConfig {
+    slides: HeroSlideConfig[];
+    promo_cards: {
+        voice: PromoCardConfig;
+        deals: PromoCardConfig;
+    };
+}
+
 interface HomeProps {
     featuredCategories: CategorySummary[];
     featuredProducts: Product[];
     trendingProducts: Product[];
     newArrivals: Product[];
+    heroConfig: HeroConfig;
 }
 
 export default function Home({
@@ -27,6 +57,7 @@ export default function Home({
     featuredProducts,
     trendingProducts,
     newArrivals,
+    heroConfig,
 }: HomeProps) {
     const [activeSlide, setActiveSlide] = useState(0);
     const [activeCategorySlide, setActiveCategorySlide] = useState(0);
@@ -82,41 +113,23 @@ export default function Home({
         return () => clearInterval(timer);
     }, [categoryOverflow]);
 
-    const heroSlides = [
-        {
-            badge: 'Bangla & English Voice Commerce',
-            title: 'Shop naturally with your voice or browse with precision.',
-            subtitle:
-                'Ask VoxCart AI to find phones under ৳50,000, compare specs, add items to cart, and track orders.',
-            ctaLabel: 'Browse Catalog',
-            ctaHref: '/products',
-            secondaryVoice: true,
-            gradient: 'from-emerald-950 via-[#06231d] to-teal-900',
-            product: featuredProducts[0] ?? newArrivals[0] ?? null,
-        },
-        {
-            badge: 'Featured Collection',
-            title: 'Top-Rated Products & Exclusive Deals.',
-            subtitle:
-                'Discover verified products with fast Cash on Delivery & secure online payments across Bangladesh.',
-            ctaLabel: 'Shop Featured',
-            ctaHref: '/products?featured=1',
-            secondaryVoice: false,
-            gradient: 'from-slate-900 via-indigo-950 to-slate-900',
-            product: trendingProducts[0] ?? featuredProducts[1] ?? null,
-        },
-        {
-            badge: 'Just Landed',
-            title: 'Fresh New Arrivals Ready to Ship.',
-            subtitle:
-                'Explore the latest gadgets, accessories, and daily essentials with real-time stock availability.',
-            ctaLabel: 'See Newest',
-            ctaHref: '/products?sort=newest',
-            secondaryVoice: false,
-            gradient: 'from-zinc-900 via-neutral-800 to-zinc-900',
-            product: newArrivals[0] ?? featuredProducts[2] ?? null,
-        },
-    ];
+    const resolveSlideProduct = (source: string | undefined, idx: number): Product | null => {
+        if (source === 'trending') {
+            return trendingProducts[0] ?? featuredProducts[idx] ?? null;
+        }
+        if (source === 'new_arrivals') {
+            return newArrivals[0] ?? featuredProducts[idx] ?? null;
+        }
+        return featuredProducts[idx] ?? newArrivals[0] ?? null;
+    };
+
+    const heroSlides = (heroConfig?.slides ?? []).map((slide, idx) => ({
+        ...slide,
+        product: resolveSlideProduct(slide.productSource, idx),
+    }));
+
+    const voicePromo = heroConfig?.promo_cards?.voice;
+    const dealsPromo = heroConfig?.promo_cards?.deals;
 
     useEffect(() => {
         const timer = setInterval(() => {
@@ -125,11 +138,12 @@ export default function Home({
         return () => clearInterval(timer);
     }, [heroSlides.length]);
 
-    const currentSlide = heroSlides[activeSlide];
+    const currentSlide = heroSlides[activeSlide] ?? heroSlides[0];
 
     return (
         <AppLayout title="AI Voice-First E-Commerce">
             {/* Hero Banner Section (Slider Left + Stacked Promo Cards Right) */}
+            {currentSlide && (
             <section className="mx-auto max-w-7xl px-3 pt-3 pb-2 sm:px-6 sm:pt-5 sm:pb-4 lg:px-8">
                 <div className="grid gap-3 lg:grid-cols-12 lg:gap-4">
                     {/* Left Main Hero Carousel */}
@@ -241,6 +255,7 @@ export default function Home({
                     {/* Right Two Stacked Promo Cards (1-col on mobile, 2-col on tablet, stacked on desktop) */}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-4 lg:h-[360px] lg:grid-cols-1 lg:grid-rows-2 lg:gap-4">
                         {/* Top Right Promo Card */}
+                        {voicePromo && (
                         <button
                             type="button"
                             onClick={() => {
@@ -248,54 +263,106 @@ export default function Home({
                                     window.dispatchEvent(new CustomEvent('voxcart:open-voice'));
                                 }
                             }}
-                            className="group flex flex-col justify-between rounded-2xl border border-emerald-200/70 bg-linear-to-br from-emerald-50 to-teal-100/70 p-4 text-left transition-all hover:shadow-md sm:p-5"
+                            className={`group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-emerald-200/70 text-left transition-all hover:shadow-md ${
+                                voicePromo.mode === 'image' || voicePromo.mode === 'video'
+                                    ? 'h-40 bg-zinc-900 p-0 lg:h-full'
+                                    : 'bg-linear-to-br from-emerald-50 to-teal-100/70 p-4 sm:p-5'
+                            }`}
                         >
-                            <div className="flex items-start justify-between gap-2">
-                                <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                                    EN / বাংলা
-                                </span>
-                                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs transition-transform group-hover:scale-110">
-                                    <Mic className="h-4 w-4" />
-                                </span>
-                            </div>
-                            <div className="mt-3">
-                                <h2 className="text-sm font-bold text-zinc-900 sm:text-base">Voice AI Assistant</h2>
-                                <p className="mt-0.5 line-clamp-2 text-[11px] text-zinc-600 sm:text-xs">
-                                    “আমার অর্ডারটা এখন কোথায় আছে?” — Shop &amp; track by voice.
-                                </p>
-                            </div>
+                            {voicePromo.mode === 'image' && voicePromo.mediaUrl ? (
+                                <img
+                                    src={voicePromo.mediaUrl}
+                                    alt={voicePromo.title || 'Promo banner'}
+                                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                />
+                            ) : voicePromo.mode === 'video' && voicePromo.mediaUrl ? (
+                                <video
+                                    src={voicePromo.mediaUrl}
+                                    autoPlay
+                                    muted
+                                    loop
+                                    playsInline
+                                    className="h-full w-full object-cover"
+                                />
+                            ) : (
+                                <>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                            {voicePromo.badge}
+                                        </span>
+                                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs transition-transform group-hover:scale-110">
+                                            <Mic className="h-4 w-4" />
+                                        </span>
+                                    </div>
+                                    <div className="mt-3">
+                                        <h2 className="text-sm font-bold text-zinc-900 sm:text-base">{voicePromo.title}</h2>
+                                        <p className="mt-0.5 line-clamp-2 text-[11px] text-zinc-600 sm:text-xs">
+                                            {voicePromo.subtitle}
+                                        </p>
+                                    </div>
+                                </>
+                            )}
                         </button>
+                        )}
 
                         {/* Bottom Right Promo Card */}
+                        {dealsPromo && (
                         <Link
-                            href="/products?featured=1"
-                            className="group flex flex-col justify-between rounded-2xl border border-amber-200/70 bg-linear-to-br from-amber-50 to-orange-100/70 p-4 text-left transition-all hover:shadow-md sm:p-5"
+                            href={dealsPromo.href || '/products?featured=1'}
+                            className={`group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-amber-200/70 text-left transition-all hover:shadow-md ${
+                                dealsPromo.mode === 'image' || dealsPromo.mode === 'video'
+                                    ? 'h-40 bg-zinc-900 p-0 lg:h-full'
+                                    : 'bg-linear-to-br from-amber-50 to-orange-100/70 p-4 sm:p-5'
+                            }`}
                         >
-                            <div className="flex items-start justify-between gap-2">
-                                <span className="rounded-full bg-orange-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                                    Hot Deals
-                                </span>
-                                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-600 text-white shadow-xs transition-transform group-hover:scale-110">
-                                    <Zap className="h-4 w-4" />
-                                </span>
-                            </div>
-                            <div className="mt-3">
-                                <h2 className="text-sm font-bold text-zinc-900 sm:text-base">Featured &amp; Fast COD</h2>
-                                <div className="mt-1 flex items-center gap-3 text-[11px] font-medium text-zinc-700 sm:text-xs">
-                                    <span className="flex items-center gap-1">
-                                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                                        Verified
-                                    </span>
-                                    <span className="flex items-center gap-1">
-                                        <Truck className="h-3.5 w-3.5 text-orange-600" />
-                                        Fast Delivery
-                                    </span>
-                                </div>
-                            </div>
+                            {dealsPromo.mode === 'image' && dealsPromo.mediaUrl ? (
+                                <img
+                                    src={dealsPromo.mediaUrl}
+                                    alt={dealsPromo.title || 'Promo banner'}
+                                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                />
+                            ) : dealsPromo.mode === 'video' && dealsPromo.mediaUrl ? (
+                                <video
+                                    src={dealsPromo.mediaUrl}
+                                    autoPlay
+                                    muted
+                                    loop
+                                    playsInline
+                                    className="h-full w-full object-cover"
+                                />
+                            ) : (
+                                <>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <span className="rounded-full bg-orange-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                            {dealsPromo.badge}
+                                        </span>
+                                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-600 text-white shadow-xs transition-transform group-hover:scale-110">
+                                            <Zap className="h-4 w-4" />
+                                        </span>
+                                    </div>
+                                    <div className="mt-3">
+                                        <h2 className="text-sm font-bold text-zinc-900 sm:text-base">{dealsPromo.title}</h2>
+                                        <div className="mt-1 flex items-center gap-3 text-[11px] font-medium text-zinc-700 sm:text-xs">
+                                            {(dealsPromo.highlights ?? []).slice(0, 2).map((item, idx) => (
+                                                <span key={item} className="flex items-center gap-1">
+                                                    {idx === 0 ? (
+                                                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                                                    ) : (
+                                                        <Truck className="h-3.5 w-3.5 text-orange-600" />
+                                                    )}
+                                                    {item}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </>
+                            )}
                         </Link>
+                        )}
                     </div>
                 </div>
             </section>
+            )}
 
             {featuredCategories.length > 0 && (
                 <section className="mx-auto max-w-7xl px-3 py-2.5 sm:px-6 sm:py-4 lg:px-8">

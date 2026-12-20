@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
-import axios from 'axios';
 import { X, Heart, Trash2, ShoppingCart, Loader2 } from 'lucide-react';
+import { extractApiError } from '@/services/apiClient';
+import { cartApi } from '@/services/cartApi';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { useToast } from '@/components/shared/ToastProvider';
@@ -61,30 +62,18 @@ export function WishlistModal({ open, onClose }: WishlistModalProps) {
         if (item.available_stock <= 0 || addingId === item.id) return;
         setAddingId(item.id);
         try {
-            const res = await axios.post('/cart-api/items', {
+            await cartApi.addItem({
                 product_id: item.id,
                 product_variant_id: item.default_variant_id ?? null,
                 quantity: 1,
             });
-            const updatedCart = res.data?.data ?? res.data;
             if (typeof window !== 'undefined') {
-                window.dispatchEvent(
-                    new CustomEvent('voxcart:cart-updated', {
-                        detail:
-                            typeof updatedCart?.items_count === 'number'
-                                ? { items_count: updatedCart.items_count }
-                                : { delta: 1 },
-                    })
-                );
                 onClose();
                 window.dispatchEvent(new CustomEvent('voxcart:open-cart'));
             }
             toast('Added to cart', `${item.name} added to your cart.`, 'success');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not add item.'
-                : 'Could not add item.';
-            toast('Cart error', msg, 'error');
+            toast('Cart error', extractApiError(err, 'Could not add item.'), 'error');
         } finally {
             setAddingId(null);
         }

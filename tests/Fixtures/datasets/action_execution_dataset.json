@@ -1,0 +1,51 @@
+[
+  {
+    "id": "ACT-01",
+    "language": "bn-BD",
+    "user_sentence": "এটা কার্টে রাখো।",
+    "expected_intent": "add_to_cart",
+    "requires_confirmation": false
+  },
+  {
+    "id": "ACT-02",
+    "language": "bn-BD",
+    "user_sentence": "আরেকটা বাড়াও।",
+    "expected_intent": "update_cart_quantity",
+    "requires_confirmation": false
+  },
+  {
+    "id": "ACT-03",
+    "language": "bn-BD",
+    "user_sentence": "সব সরিয়ে দাও।",
+    "expected_intent": "update_cart_quantity",
+    "requires_confirmation": true
+  },
+  {
+    "id": "ACT-04",
+    "language": "bn-BD",
+    "user_sentence": "আমি অর্ডার করতে চাই।",
+    "expected_intent": "start_checkout",
+    "requires_confirmation": false
+  },
+  {
+    "id": "ACT-05",
+    "language": "bn-BD",
+    "user_sentence": "হ্যাঁ, অর্ডার করে দাও।",
+    "expected_intent": "place_order",
+    "requires_confirmation": true
+  },
+  {
+    "id": "ACT-06",
+    "language": "bn-BD",
+    "user_sentence": "আমার অর্ডার কোথায়?",
+    "expected_intent": "get_order_status",
+    "requires_confirmation": false
+  },
+  {
+    "id": "ACT-07",
+    "language": "bn-BD",
+    "user_sentence": "আমার রিফান্ড স্ট্যাটাস কী?",
+    "expected_intent": "get_refund_status",
+    "requires_confirmation": false
+  }
+]

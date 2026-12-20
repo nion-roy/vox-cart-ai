@@ -429,7 +429,29 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                     </button>
                                 </div>
 
-                                {!product.is_preorder && (
+                                {product.is_preorder ? (
+                                    (() => {
+                                        const isPreorderExpired = Boolean(
+                                            product.preorder_release_date &&
+                                                product.preorder_release_date < new Date().toISOString().slice(0, 10)
+                                        );
+                                        return (
+                                            <Button
+                                                type="button"
+                                                size="lg"
+                                                className={`h-10 flex-1 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50 sm:h-11 ${
+                                                    !isPreorderExpired && !buyingNow ? 'animate-buy-now-jump' : ''
+                                                }`}
+                                                disabled={isPreorderExpired || buyingNow}
+                                                loading={buyingNow}
+                                                onClick={handleBuyNow}
+                                            >
+                                                <CalendarClock className="h-4 w-4" />
+                                                {buyingNow ? 'Pre-Order...' : 'Pre-Order'}
+                                            </Button>
+                                        );
+                                    })()
+                                ) : (
                                     <Button
                                         type="button"
                                         size="lg"
@@ -445,31 +467,7 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                 )}
                             </div>
 
-                            {product.is_preorder ? (
-                                (() => {
-                                    const isPreorderExpired = Boolean(
-                                        product.preorder_release_date &&
-                                            product.preorder_release_date < new Date().toISOString().slice(0, 10)
-                                    );
-                                    return (
-                                        <Button
-                                            type="button"
-                                            size="lg"
-                                            className="h-10 w-full bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50 sm:h-11"
-                                            disabled={isPreorderExpired || buyingNow}
-                                            loading={buyingNow}
-                                            onClick={handleBuyNow}
-                                        >
-                                            <CalendarClock className="h-4 w-4" />
-                                            {buyingNow
-                                                ? 'Redirecting...'
-                                                : isPreorderExpired
-                                                  ? 'Pre-Order Ended'
-                                                  : 'Pre-Order'}
-                                        </Button>
-                                    );
-                                })()
-                            ) : (
+                            {!product.is_preorder && (
                                 <Button
                                     type="button"
                                     size="lg"
@@ -479,7 +477,7 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                     onClick={handleBuyNow}
                                 >
                                     <Zap className="h-4 w-4" />
-                                    {buyingNow ? 'Redirecting...' : 'Buy Now'}
+                                    {buyingNow ? 'Buy Now...' : 'Buy Now'}
                                 </Button>
                             )}
 
@@ -516,10 +514,7 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                             <span className="flex items-center gap-1.5">
                                 <Check className={`h-4 w-4 ${product.is_preorder ? 'text-amber-500' : 'text-emerald-600'}`} />
                                 {product.is_preorder
-                                    ? product.preorder_release_date &&
-                                      product.preorder_release_date < new Date().toISOString().slice(0, 10)
-                                        ? 'Pre-Order Ended'
-                                        : 'Available for Pre-Order'
+                                    ? 'Available for Pre-Order'
                                     : activeStock > 0
                                       ? `${activeStock} units available`
                                       : 'Currently out of stock'}{' '}
@@ -840,14 +835,12 @@ export default function ProductDetail({ product, relatedProducts }: ProductDetai
                                             disabled={isPreorderExpired || buyingNow}
                                             loading={buyingNow}
                                             onClick={handleBuyNow}
-                                            className="h-10 bg-amber-500 px-4 text-white hover:bg-amber-600 disabled:opacity-50 sm:px-6"
+                                            className={`h-10 bg-amber-500 px-4 text-white hover:bg-amber-600 disabled:opacity-50 sm:px-6 ${
+                                                !isPreorderExpired && !buyingNow ? 'animate-buy-now-jump' : ''
+                                            }`}
                                         >
                                             <CalendarClock className="h-4 w-4" />
-                                            {buyingNow
-                                                ? 'Wait...'
-                                                : isPreorderExpired
-                                                  ? 'Pre-Order Ended'
-                                                  : 'Pre-Order'}
+                                            {buyingNow ? 'Wait...' : 'Pre-Order'}
                                         </Button>
                                     );
                                 })()

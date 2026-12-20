@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
-import axios from 'axios';
+import { extractApiError } from '@/services/apiClient';
+import { cartApi } from '@/services/cartApi';
+import { catalogApi } from '@/services/catalogApi';
 import {
     CalendarClock,
     X,
@@ -42,16 +44,15 @@ export function ProductQuickViewModal() {
             if (!next) return;
             setProduct(next);
             setSelectedVariant(
-                next.variants && next.variants.length > 0
+                next.product_type === 'variable' && next.variants && next.variants.length > 0
                     ? (next.variants.find((v) => v.available_stock > 0) ?? next.variants[0])
                     : null
             );
             setActiveImage(next.primary_image ?? next.images?.[0]?.url ?? null);
             setQuantity(1);
-            axios
-                .post(`/products/${next.slug}/view`)
-                .then((res) => {
-                    const updatedViews = res.data?.views_count;
+            catalogApi
+                .recordProductView(next.slug)
+                .then((updatedViews) => {
                     if (typeof updatedViews === 'number') {
                         setProduct((prev) =>
                             prev && prev.id === next.id ? { ...prev, views_count: updatedViews } : prev
@@ -115,22 +116,11 @@ export function ProductQuickViewModal() {
     const productInquiryText = encodeURIComponent(`Hi, I want to know more about: ${product.name}`);
 
     const addSelectedToCart = async () => {
-        const res = await axios.post('/cart-api/items', {
+        await cartApi.addItem({
             product_id: product.id,
             product_variant_id: selectedVariant?.id ?? null,
             quantity,
         });
-        const updatedCart = res.data?.data ?? res.data;
-        if (typeof window !== 'undefined') {
-            window.dispatchEvent(
-                new CustomEvent('voxcart:cart-updated', {
-                    detail:
-                        typeof updatedCart?.items_count === 'number'
-                            ? { items_count: updatedCart.items_count }
-                            : { delta: quantity },
-                })
-            );
-        }
     };
 
     const handleAddToCart = async () => {
@@ -144,10 +134,7 @@ export function ProductQuickViewModal() {
             }
             toast('Added to cart', `${product.name} (${quantity}) added to your cart.`, 'success');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not add item.'
-                : 'Could not add item.';
-            toast('Cart error', msg, 'error');
+            toast('Cart error', extractApiError(err, 'Could not add item.'), 'error');
         } finally {
             setAdding(false);
         }
@@ -161,10 +148,7 @@ export function ProductQuickViewModal() {
             close();
             router.visit('/checkout');
         } catch (err: unknown) {
-            const msg = axios.isAxiosError(err)
-                ? err.response?.data?.message ?? 'Could not proceed to checkout.'
-                : 'Could not proceed to checkout.';
-            toast('Checkout error', msg, 'error');
+            toast('Checkout error', extractApiError(err, 'Could not proceed to checkout.'), 'error');
         } finally {
             setBuyingNow(false);
         }
@@ -284,7 +268,7 @@ export function ProductQuickViewModal() {
                             </p>
                         )}
 
-                        {product.variants && product.variants.length > 0 && (
+                        {product.product_type === 'variable' && product.variants && product.variants.length > 0 && (
                             <VariantSelector
                                 variants={product.variants}
                                 selectedVariant={selectedVariant}
@@ -393,17 +377,15 @@ export function ProductQuickViewModal() {
                                 return (
                                     <Button
                                         type="button"
-                                        className="h-10 flex-1 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50"
+                                        className={`h-10 flex-1 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50 ${
+                                            !isPreorderExpired && !buyingNow ? 'animate-buy-now-jump' : ''
+                                        }`}
                                         disabled={isPreorderExpired || buyingNow}
                                         loading={buyingNow}
                                         onClick={handleBuyNow}
                                     >
                                         <CalendarClock className="h-4 w-4" />
-                                        {buyingNow
-                                            ? 'Redirecting...'
-                                            : isPreorderExpired
-                                              ? 'Pre-Order Ended'
-                                              : 'Pre-Order'}
+                                        {buyingNow ? 'Pre-Order...' : 'Pre-Order'}
                                     </Button>
                                 );
                             })()
@@ -416,7 +398,7 @@ export function ProductQuickViewModal() {
                                 onClick={handleBuyNow}
                             >
                                 <Zap className="h-4 w-4" />
-                                {buyingNow ? 'Redirecting...' : 'Buy Now'}
+                                {buyingNow ? 'Buy Now...' : 'Buy Now'}
                             </Button>
                         )}
                     </div>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Head, Link, usePage, router } from '@inertiajs/react';
-import axios from 'axios';
+import { adminNotificationApi } from '@/services/adminNotificationApi';
 import {
     LayoutDashboard,
     Package,
@@ -26,6 +26,11 @@ import {
     CheckCheck,
     History,
     SlidersHorizontal,
+    Globe,
+    Sparkles,
+    FileText,
+    Mail,
+    Newspaper,
     type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -95,6 +100,17 @@ const navItems: NavItem[] = [
         ],
     },
     { id: 'customers', label: 'Customers', href: '/admin/customers', icon: Users },
+    {
+        id: 'website',
+        label: 'Website',
+        icon: Globe,
+        children: [
+            { label: 'Home Header', href: '/admin/website/home-header', icon: Sparkles },
+            { label: 'Pages', href: '/admin/website/pages', icon: FileText },
+            { label: 'Blog', href: '/admin/website/blog', icon: Newspaper },
+            { label: 'Contact Messages', href: '/admin/website/contact-messages', icon: Mail },
+        ],
+    },
     { id: 'ai', label: 'Voice AI', href: '/admin/ai', icon: Bot },
     { id: 'audit', label: 'Activity Logs', href: '/admin/audit-logs', icon: History },
     { id: 'settings', label: 'Settings', href: '/admin/settings', icon: Settings },
@@ -161,12 +177,12 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
     useEffect(() => {
         let active = true;
         const fetchNotifs = () => {
-            axios
-                .get('/admin/notifications/poll')
-                .then((res) => {
+            adminNotificationApi
+                .poll()
+                .then((data) => {
                     if (!active) return;
-                    setUnreadCount(Number(res.data?.unread_count ?? 0));
-                    setNotifications(res.data?.notifications ?? []);
+                    setUnreadCount(data.unread_count);
+                    setNotifications(data.notifications);
                 })
                 .catch(() => {});
         };
@@ -194,7 +210,7 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
         if (!n.is_read) {
             setUnreadCount((c) => Math.max(0, c - 1));
             setNotifications((prev) => prev.filter((item) => item.id !== n.id));
-            axios.post(`/admin/notifications/${n.id}/read`).catch(() => {});
+            adminNotificationApi.markRead(n.id).catch(() => {});
         }
         if (n.link) {
             router.visit(n.link);
@@ -204,7 +220,7 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
     const handleMarkAllRead = () => {
         setUnreadCount(0);
         setNotifications([]);
-        axios.post('/admin/notifications/read-all').catch(() => {});
+        adminNotificationApi.markAllRead().catch(() => {});
     };
 
     const handleToggleGroup = (id: string) => {

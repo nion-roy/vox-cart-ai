@@ -1,0 +1,51 @@
+[
+  {
+    "id": "CNV-01",
+    "language": "bn-BD",
+    "user_sentence": "আমাকে একটা ট্রলি ব্যাগ দেখাও।",
+    "expected_intent": "search_products",
+    "expected_entities": {}
+  },
+  {
+    "id": "CNV-02",
+    "language": "bn-BD",
+    "user_sentence": "Amar ekta trolley bag lagbe.",
+    "expected_intent": "search_products",
+    "expected_entities": {}
+  },
+  {
+    "id": "CNV-03",
+    "language": "en-US",
+    "user_sentence": "Show me a suitcase.",
+    "expected_intent": "search_products",
+    "expected_entities": {}
+  },
+  {
+    "id": "CNV-04",
+    "language": "bn-BD",
+    "user_sentence": "দ্বিতীয়টা কেমন?",
+    "expected_intent": "get_product_details",
+    "expected_entities": { "reference": "second" }
+  },
+  {
+    "id": "CNV-05",
+    "language": "bn-BD",
+    "user_sentence": "কালো আছে?",
+    "expected_intent": "get_product_details",
+    "expected_entities": { "color": "black" }
+  },
+  {
+    "id": "CNV-06",
+    "language": "bn-BD",
+    "user_sentence": "না, লালটা দেখাও।",
+    "expected_intent": "search_products",
+    "expected_entities": { "color": "red" }
+  },
+  {
+    "id": "CNV-07",
+    "language": "bn-BD",
+    "user_sentence": "আগেরটার মতো আরেকটা দেখাও",
+    "expected_intent": "find_similar_products",
+    "expected_entities": {}
+  }
+]

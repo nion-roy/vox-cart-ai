@@ -5,11 +5,12 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\RegisterRequest;
+use App\Http\Requests\Auth\ResetPasswordOtpRequest;
+use App\Http\Requests\Auth\SendOtpRequest;
 use App\Services\AuthService;
 use App\Services\OtpService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -73,33 +74,24 @@ class AuthController extends Controller
         return back();
     }
 
-    public function sendOtp(Request $request): RedirectResponse
+    public function sendOtp(SendOtpRequest $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'phone' => ['required', 'string', 'max:30'],
-        ]);
-
-        $otp = $this->otpService->sendPasswordResetOtp($validated['phone']);
+        $phone = $request->string('phone')->toString();
+        $otp = $this->otpService->sendPasswordResetOtp($phone);
 
         $message = config('app.debug')
-            ? "5-digit OTP sent to {$validated['phone']} (Dev OTP: {$otp})."
-            : "A 5-digit OTP has been sent to {$validated['phone']}.";
+            ? "5-digit OTP sent to {$phone} (Dev OTP: {$otp})."
+            : "A 5-digit OTP has been sent to {$phone}.";
 
         return back()->with('success', $message);
     }
 
-    public function resetWithOtp(Request $request): RedirectResponse
+    public function resetWithOtp(ResetPasswordOtpRequest $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'phone' => ['required', 'string', 'max:30'],
-            'otp' => ['required', 'digits:5'],
-            'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
-        ]);
-
         $this->otpService->resetPasswordWithOtp(
-            $validated['phone'],
-            $validated['otp'],
-            $validated['password'],
+            $request->string('phone')->toString(),
+            $request->string('otp')->toString(),
+            $request->string('password')->toString(),
         );
 
         return back()->with('success', 'Password reset successful! You can now sign in.');

@@ -61,15 +61,21 @@ class ProductResource extends JsonResource
                 'alt_text' => $img->alt_text,
                 'is_primary' => (bool) $img->is_primary,
             ])),
-            'variants' => $this->whenLoaded('variants', fn () => $this->variants->map(fn ($v) => [
-                'id' => $v->id,
-                'sku' => $v->sku,
-                'name' => $v->name,
-                'price' => (float) $v->price,
-                'sale_price' => $v->sale_price !== null ? (float) $v->sale_price : null,
-                'attributes' => $v->attributes ?? [],
-                'available_stock' => $v->inventory ? $v->inventory->available_quantity : 0,
-            ])),
+            'variants' => $this->whenLoaded('variants', function () {
+                if ($this->product_type !== 'variable') {
+                    return [];
+                }
+
+                return $this->variants->map(fn ($v) => [
+                    'id' => $v->id,
+                    'sku' => $v->sku,
+                    'name' => $v->name,
+                    'price' => (float) $v->price,
+                    'sale_price' => $v->sale_price !== null ? (float) $v->sale_price : null,
+                    'attributes' => $v->attributes ?? [],
+                    'available_stock' => $v->inventory ? $v->inventory->available_quantity : 0,
+                ]);
+            }),
             'reviews' => $this->whenLoaded('reviews', fn () => $this->reviews->map(fn ($r) => [
                 'id' => $r->id,
                 'rating' => (int) $r->rating,

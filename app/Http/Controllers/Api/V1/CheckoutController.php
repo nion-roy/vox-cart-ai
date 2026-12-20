@@ -3,13 +3,13 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Checkout\CaptureLeadRequest;
 use App\Http\Requests\Checkout\PlaceOrderRequest;
 use App\Http\Resources\OrderResource;
 use App\Services\CartService;
 use App\Services\CheckoutLeadService;
 use App\Services\CheckoutService;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class CheckoutController extends Controller
 {
@@ -32,21 +32,12 @@ class CheckoutController extends Controller
             ->setStatusCode(201);
     }
 
-    public function captureLead(Request $request): JsonResponse
+    public function captureLead(CaptureLeadRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'customer_name' => ['nullable', 'string', 'max:120'],
-            'customer_phone' => ['required', 'string', 'max:30'],
-            'customer_email' => ['nullable', 'string', 'max:150'],
-            'address_line_1' => ['nullable', 'string', 'max:255'],
-            'district' => ['nullable', 'string', 'max:100'],
-            'city' => ['nullable', 'string', 'max:100'],
-        ]);
-
         $lead = $this->leadService->captureLead(
             $request->user(),
             $this->cartService->resolveGuestToken($request),
-            $validated,
+            $request->validated(),
         );
 
         return response()->json([

@@ -1,0 +1,56 @@
+[
+  {
+    "id": "KNW-01",
+    "type": "product_price",
+    "language": "bn-BD",
+    "user_sentence": "দাম কত?",
+    "expected_intent": "get_product_details",
+    "expected_attribute": null,
+    "must_not_fabricate": true
+  },
+  {
+    "id": "KNW-02",
+    "type": "product_material",
+    "language": "bn-BD",
+    "user_sentence": "এই ব্যাগটা কী দিয়ে তৈরি?",
+    "expected_intent": "get_product_details",
+    "expected_attribute": "material",
+    "must_not_fabricate": true
+  },
+  {
+    "id": "KNW-03",
+    "type": "delivery_policy",
+    "language": "bn-BD",
+    "user_sentence": "ঢাকার বাইরে ডেলিভারি চার্জ কত?",
+    "expected_intent": "ask_general_question",
+    "expected_topic": "shipping",
+    "must_not_fabricate": true
+  },
+  {
+    "id": "KNW-04",
+    "type": "warranty_info",
+    "language": "bn-BD",
+    "user_sentence": "এই ব্যাগে কত বছরের ওয়ারেন্টি আছে?",
+    "expected_intent": "get_product_details",
+    "expected_attribute": "warranty",
+    "must_not_fabricate": true
+  },
+  {
+    "id": "KNW-05",
+    "type": "missing_knowledge",
+    "language": "bn-BD",
+    "user_sentence": "এই ব্যাগে GPS Tracking আছে?",
+    "expected_intent": "get_product_details",
+    "expected_attribute": "gps_tracking",
+    "must_not_fabricate": true
+  },
+  {
+    "id": "KNW-06",
+    "type": "return_policy",
+    "language": "bn-BD",
+    "user_sentence": "রিটার্ন ও রিফান্ড পলিসি কী?",
+    "expected_intent": "ask_general_question",
+    "expected_topic": "policy",
+    "must_not_fabricate": true
+  }
+]

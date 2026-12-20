@@ -15,6 +15,7 @@ class DatabaseSeeder extends Seeder
             RolePermissionSeeder::class,
             ProductAttributeSeeder::class,
             CatalogSeeder::class,
+            BlogPostSeeder::class,
         ]);
 
         $zone = ShippingZone::query()->firstOrCreate(
