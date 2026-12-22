@@ -155,6 +155,54 @@ export interface UserAddress {
     is_default_billing: boolean;
 }
 
+export interface OrderItem {
+    id: number;
+    product_id?: number | null;
+    product_name: string;
+    sku?: string | null;
+    variant_name: string | null;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+}
+
+export interface OrderShipment {
+    id?: number;
+    courier_name: string;
+    tracking_number: string | null;
+    status: string;
+    shipped_at?: string | null;
+    delivered_at?: string | null;
+}
+
+export interface OrderStatusHistory {
+    id: number;
+    from_status?: string | null;
+    to_status: string;
+    note?: string | null;
+    created_at: string;
+}
+
+export interface Order {
+    id: number;
+    order_number: string;
+    customer_name: string;
+    customer_email?: string | null;
+    customer_phone?: string | null;
+    status: string;
+    payment_status: string;
+    payment_method: string;
+    subtotal: number;
+    discount_amount: number;
+    shipping_charge: number;
+    tax_amount?: number;
+    grand_total: number;
+    created_at: string;
+    items?: OrderItem[];
+    shipment?: OrderShipment | null;
+    status_histories?: OrderStatusHistory[];
+}
+
 export interface PaginatedData<T> {
     data: T[];
     meta: {

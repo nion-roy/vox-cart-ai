@@ -36,6 +36,7 @@ Route::prefix('v1')->group(function (): void {
 
     Route::middleware('throttle:ai')->prefix('voice')->group(function (): void {
         Route::post('/message', [VoiceAssistantController::class, 'message']);
+        Route::post('/audio-message', [VoiceAssistantController::class, 'audioMessage']);
         Route::post('/transcribe', [VoiceAssistantController::class, 'transcribe']);
         Route::post('/confirm-action', [VoiceAssistantController::class, 'confirm']);
         Route::get('/history', [VoiceAssistantController::class, 'history']);

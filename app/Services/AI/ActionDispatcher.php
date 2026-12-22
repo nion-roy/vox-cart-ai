@@ -6,6 +6,7 @@ use App\Http\Resources\CartResource;
 use App\Http\Resources\ProductResource;
 use App\Models\AiActionLog;
 use App\Models\AiConversation;
+use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Coupon;
 use App\Models\Order;
@@ -18,6 +19,7 @@ use App\Services\CatalogService;
 use App\Services\CheckoutService;
 use App\Services\InventoryService;
 use App\Services\OrderService;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -176,8 +178,9 @@ class ActionDispatcher
         $brand = $params['brand'] ?? null;
         $maxPrice = $params['max_price'] ?? null;
         $minPrice = $params['min_price'] ?? null;
+        $sort = $params['sort'] ?? null;
 
-        if ($query === null && $category === null && $brand === null && $maxPrice === null && $minPrice === null) {
+        if ($query === null && $category === null && $brand === null && $maxPrice === null && $minPrice === null && $sort === null) {
             return [
                 'status' => 'clarification_required',
                 'reply' => $isBangla
@@ -185,6 +188,15 @@ class ActionDispatcher
                     : 'Which product or category are you looking for? Tell me a product name, category, or budget and I will find it.',
                 'data' => ['products' => []],
             ];
+        }
+
+        if (is_string($query) && in_array(strtolower(trim($query)), ['featured', 'trending', 'popular', 'new arrivals', 'newest'], true)) {
+            $sort = match (strtolower(trim($query))) {
+                'featured' => 'featured',
+                'new arrivals', 'newest' => 'newest',
+                default => 'popular',
+            };
+            $query = null;
         }
 
         // Dynamically resolve generic category words against active DB categories
@@ -212,16 +224,26 @@ class ActionDispatcher
             }
         }
 
-        $products = $this->catalogService->search([
-            'q' => $query,
-            'category' => $category,
-            'brand' => $brand,
-            'max_price' => $maxPrice,
-            'min_price' => $minPrice,
-            'sort' => $params['sort'] ?? 'relevance',
-        ], 6);
+        if ($sort === 'featured' && $query === null && $category === null && $brand === null) {
+            $products = Product::query()
+                ->active()
+                ->where('is_featured', true)
+                ->with(['category:id,name,slug', 'brand:id,name,slug', 'images', 'inventories'])
+                ->orderByDesc('sales_count')
+                ->paginate(6);
+        } else {
+            $products = $this->catalogService->search([
+                'q' => $query,
+                'category' => $category,
+                'brand' => $brand,
+                'max_price' => $maxPrice,
+                'min_price' => $minPrice,
+                'sort' => $sort === 'trending' ? 'popular' : ($sort ?? 'relevance'),
+            ], 6);
+        }
 
         $collection = $products->getCollection();
+        $total = $products->total();
 
         // Fallback 1: if multi-word query (e.g., "Samsung Galaxy A50") has no exact match,
         // try individual meaningful keywords so customers see closest alternatives.
@@ -241,6 +263,7 @@ class ActionDispatcher
 
                 if ($fallback->getCollection()->isNotEmpty()) {
                     $collection = $fallback->getCollection();
+                    $total = $fallback->total();
                     break;
                 }
             }
@@ -248,11 +271,13 @@ class ActionDispatcher
 
         // Fallback 2: if category is known (e.g. smartphones) but query had extra words, return category products.
         if ($collection->isEmpty() && $category) {
-            $collection = $this->catalogService->search([
+            $catResults = $this->catalogService->search([
                 'category' => $category,
                 'max_price' => $params['max_price'] ?? null,
                 'sort' => $params['sort'] ?? 'relevance',
-            ], 6)->getCollection();
+            ], 6);
+            $collection = $catResults->getCollection();
+            $total = $catResults->total();
         }
 
         $ids = $collection->pluck('id')->all();
@@ -267,13 +292,29 @@ class ActionDispatcher
 
         $top = $collection->first();
         $reply = $isBangla
-            ? "{$collection->count()}টি পণ্য পাওয়া গেছে। সেরা অপশন: {$top->name} (৳".number_format($top->effective_price, 0).", রেটিং {$top->rating_avg}★)।"
-            : "Found {$collection->count()} products. Top choice: {$top->name} at ৳".number_format($top->effective_price, 0)." ({$top->rating_avg}★).";
+            ? "{$total}টি পণ্য পাওয়া গেছে। সেরা অপশন: {$top->name} (৳".number_format($top->effective_price, 0).", রেটিং {$top->rating_avg}★)।"
+            : "Found {$total} products. Top choice: {$top->name} at ৳".number_format($top->effective_price, 0)." ({$top->rating_avg}★).";
+
+        $hasMore = $total > $collection->count();
+        $browseQuery = http_build_query(array_filter([
+            'q' => $query,
+            'category' => $category,
+            'brand' => $brand,
+            'max_price' => $maxPrice,
+            'min_price' => $minPrice,
+            'sort' => $params['sort'] ?? null,
+        ], fn ($v) => $v !== null && $v !== ''));
+        $viewAllUrl = $hasMore ? '/products'.($browseQuery !== '' ? "?{$browseQuery}" : '') : null;
 
         return [
             'status' => 'executed',
             'reply' => $reply,
-            'data' => ['products' => ProductResource::collection($collection)->resolve()],
+            'data' => [
+                'products' => ProductResource::collection($collection)->resolve(),
+                'products_total' => $total,
+                'has_more_products' => $hasMore,
+                'view_all_url' => $viewAllUrl,
+            ],
             'new_state' => [
                 'last_product_ids' => $ids,
                 'last_focused_product_id' => $top->id,
@@ -283,27 +324,58 @@ class ActionDispatcher
 
     private function handleCompareProducts(AiConversation $conversation, array $params, array $state, bool $isBangla): array
     {
-        $ids = array_values(array_unique(array_filter(
-            is_array($state['last_product_ids'] ?? null) ? $state['last_product_ids'] : []
-        )));
+        $products = collect();
+        $termA = trim((string) ($params['product_a'] ?? ''));
+        $termB = trim((string) ($params['product_b'] ?? ''));
 
-        if (count($ids) < 2) {
-            return [
-                'status' => 'clarification_required',
-                'reply' => $isBangla
-                    ? 'তুলনা করার জন্য কমপক্ষে দুটি প্রোডাক্ট আগে দেখুন বা নাম বলুন।'
-                    : 'Please search or view at least two products first so I can compare them for you.',
-                'data' => [],
-            ];
+        if (($termA === '' || $termB === '') && ! empty($params['query'])) {
+            $parts = preg_split('/\s+(?:vs\.?|versus|and|এবং|ও)\s+|,/iu', (string) $params['query']);
+            if (is_array($parts) && count($parts) >= 2) {
+                $termA = $termA !== '' ? $termA : trim((string) $parts[0]);
+                $termB = $termB !== '' ? $termB : trim((string) $parts[1]);
+            }
         }
 
-        $products = Product::query()
-            ->active()
-            ->with(['category:id,name', 'brand:id,name', 'inventories', 'variants' => fn ($q) => $q->active()->with('inventory')])
-            ->whereIn('id', array_slice($ids, 0, 2))
-            ->get()
-            ->sortBy(fn (Product $p) => array_search($p->id, $ids, true))
-            ->values();
+        if ($termA !== '' && $termB !== '') {
+            $prodA = $this->resolveProductForCompare($termA);
+            $prodB = $this->resolveProductForCompare($termB, $prodA?->id);
+            if ($prodA && $prodB) {
+                $products = collect([$prodA, $prodB]);
+            }
+        } elseif ($termA !== '' && ! empty($state['last_focused_product_id'])) {
+            $focused = Product::query()->active()->find((int) $state['last_focused_product_id']);
+            $other = $this->resolveProductForCompare($termA, $focused?->id);
+            if ($focused && $other) {
+                $products = collect([$focused, $other]);
+            }
+        }
+
+        if ($products->count() < 2) {
+            $ids = array_values(array_unique(array_filter(
+                is_array($state['last_product_ids'] ?? null) ? $state['last_product_ids'] : []
+            )));
+
+            if (count($ids) < 2) {
+                return [
+                    'status' => 'clarification_required',
+                    'reply' => $isBangla
+                        ? 'তুলনা করার জন্য কমপক্ষে দুটি প্রোডাক্ট আগে দেখুন বা নাম বলুন।'
+                        : 'Please search or view at least two products first so I can compare them for you.',
+                    'data' => [],
+                ];
+            }
+
+            $products = Product::query()
+                ->active()
+                ->with(['category:id,name', 'brand:id,name', 'inventories', 'variants' => fn ($q) => $q->active()->with('inventory')])
+                ->whereIn('id', array_slice($ids, 0, 2))
+                ->get()
+                ->sortBy(fn (Product $p) => array_search($p->id, $ids, true))
+                ->values();
+        } else {
+            $products = (new EloquentCollection($products->all()))
+                ->load(['category:id,name', 'brand:id,name', 'inventories', 'variants' => fn ($q) => $q->active()->with('inventory')]);
+        }
 
         if ($products->count() < 2) {
             return [
@@ -342,7 +414,56 @@ class ActionDispatcher
             'status' => 'executed',
             'reply' => $summary,
             'data' => ['products' => ProductResource::collection($products)->resolve()],
+            'new_state' => [
+                'last_product_ids' => [$first->id, $second->id],
+            ],
         ];
+    }
+
+    private function resolveProductForCompare(string $term, ?int $excludeId = null): ?Product
+    {
+        $found = $this->catalogService->search(['q' => $term, 'sort' => 'rating'], 4)
+            ->getCollection()
+            ->first(fn (Product $p) => $excludeId === null || $p->id !== $excludeId);
+
+        if ($found) {
+            return $found;
+        }
+
+        $lowerTerm = mb_strtolower($term);
+        $matchedBrand = Brand::query()
+            ->active()
+            ->get(['id', 'name', 'slug'])
+            ->first(fn (Brand $b) => str_contains($lowerTerm, mb_strtolower($b->name)) || str_contains($lowerTerm, mb_strtolower($b->slug)));
+
+        if ($matchedBrand) {
+            $byBrand = Product::query()
+                ->active()
+                ->where('brand_id', $matchedBrand->id)
+                ->when($excludeId !== null, fn ($q) => $q->where('id', '!=', $excludeId))
+                ->orderByDesc('rating_avg')
+                ->orderByDesc('sales_count')
+                ->first();
+
+            if ($byBrand) {
+                return $byBrand;
+            }
+        }
+
+        foreach (preg_split('/\s+/u', $term) ?: [] as $word) {
+            if (mb_strlen($word) < 3) {
+                continue;
+            }
+            $byWord = $this->catalogService->search(['q' => $word, 'sort' => 'rating'], 4)
+                ->getCollection()
+                ->first(fn (Product $p) => $excludeId === null || $p->id !== $excludeId);
+
+            if ($byWord) {
+                return $byWord;
+            }
+        }
+
+        return null;
     }
 
     private function handleProductLookup(AiConversation $conversation, array $params, array $state, bool $isBangla): array
@@ -1073,16 +1194,18 @@ class ActionDispatcher
         bool $isBangla,
     ): array {
         $cart = $this->cartService->resolveCart($user, $guestToken);
+        $orderedProductSummary = null;
 
-        $hasExplicitTarget = ! empty($params['query']) || (! empty($params['reference']) && $params['reference'] !== 'current');
+        $hasExplicitTarget = ! empty($params['query']) || ! empty($params['reference']);
         if ($cart->items->isEmpty() || $hasExplicitTarget) {
             $product = $this->resolveTargetProduct($conversation, $params);
             if ($product) {
+                $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
                 $alreadyInCart = $cart->items->contains(fn ($item) => (int) $item->product_id === (int) $product->id);
                 if (! $alreadyInCart) {
-                    $qty = max(1, min(20, (int) ($params['quantity'] ?? 1)));
-                    $cart = $this->cartService->addItem($user, $guestToken, $product->id, $this->resolveDefaultVariantId($product), $qty);
+                    $cart = $this->cartService->addItem($user, $guestToken, $product->id, $this->resolveDefaultVariantId($product, $params), $qty);
                 }
+                $orderedProductSummary = "{$product->name} × {$qty} (৳".number_format((float) $product->effective_price * $qty, 0).')';
             }
         }
 
@@ -1097,26 +1220,30 @@ class ActionDispatcher
         }
 
         $draft = $this->buildInitialDraft($user, $state);
-        $itemsText = $cart->items->map(fn ($i) => "{$i->product->name} × {$i->quantity}")->implode(', ');
+        $itemsText = $orderedProductSummary ?? ($cart->items->map(fn ($i) => "{$i->product->name} × {$i->quantity}")->implode(', ').' (মোট ৳'.number_format((float) $cart->grand_total, 0).')');
         $nextField = $this->getNextMissingField($draft);
         $nextPrompt = $this->promptNextMissingField($draft, $isBangla);
 
         $templateReply = $isBangla
-            ? "প্রিয় কাস্টমার ❤️\nঅর্ডার করতে চাইলে নিচের তথ্য দিন (একসাথে বা একে একে):\n• প্রোডাক্ট : {$itemsText} (মোট ৳".number_format((float) $cart->grand_total, 0).")\n• নাম :\n• মোবাইল নাম্বার :\n• ঠিকানা (বাসা, এলাকা, শহর) :\n\nউদাহরণ (একসাথে দিতে চাইলে):\nName: Nion, Phone: 01761115624, Address: Mirpur 10, Dhaka\nঅথবা: নাম: নয়ন, মোবাইল: 01761115624, ঠিকানা: মিরপুর ১০, ঢাকা\n\n{$nextPrompt}"
-            : "Dear Customer ❤️\nTo complete your order ({$itemsText} · ৳".number_format((float) $cart->grand_total, 0)."), please provide:\n• Name:\n• Mobile Number:\n• Address (Street, Area, City):\n\nExample (all in one message):\nName: Nion, Phone: 01761115624, Address: Mirpur 10, Dhaka\n\n{$nextPrompt}";
+            ? "অর্ডার করতে নিচের তথ্য একসাথে দিন:\n• প্রোডাক্ট : {$itemsText}\n• নাম, মোবাইল নাম্বার, বাসা/রোড ঠিকানা, বিভাগ/জেলা/থানা\n\nযেমন: নাম: নয়ন, মোবাইল: 017XXXXXXXX, ঠিকানা: মিরপুর ১০, ঢাকা"
+            : "To complete your order ({$itemsText}), please provide your Full Name, Mobile Number, Street/House/Road, Division/District/Thana together.\n\nExample: Name: Nion, Phone: 017XXXXXXXX, Address: Mirpur 10, Dhaka";
 
         return [
             'status' => 'executed',
             'reply' => $templateReply,
-            'data' => [
+            'data' => array_filter([
                 'navigate_to' => '/checkout',
                 'checkout_url' => '/checkout',
                 'checkout_fields' => $draft,
-                'cart_items' => $itemsText,
-            ],
+                'ordered_product' => $orderedProductSummary,
+                'cart_items' => $orderedProductSummary === null ? $itemsText : null,
+                'cart_total' => $orderedProductSummary === null ? '৳'.number_format((float) $cart->grand_total, 0) : null,
+                'ready_to_confirm' => $nextField === null,
+            ], fn ($v) => $v !== null),
             'new_state' => [
                 'checkout_draft' => $draft,
                 'awaiting_checkout_field' => $nextField,
+                'checkout_ordered_product' => $orderedProductSummary,
             ],
         ];
     }
@@ -1130,7 +1257,7 @@ class ActionDispatcher
     ): array {
         $draft = $this->buildInitialDraft($user, $state);
 
-        foreach (['customer_name', 'customer_phone', 'customer_email', 'address_line_1', 'city', 'payment_method'] as $field) {
+        foreach (['customer_name', 'customer_phone', 'customer_email', 'address_line_1', 'division', 'city', 'thana', 'payment_method'] as $field) {
             if (! empty($params[$field])) {
                 $draft[$field] = trim((string) $params[$field]);
             }
@@ -1142,6 +1269,15 @@ class ActionDispatcher
             }
         }
 
+        $orderedProduct = $state['checkout_ordered_product'] ?? null;
+        $cart = $this->cartService->resolveCart($user, $guestToken);
+        $itemsText = is_string($orderedProduct) && $orderedProduct !== ''
+            ? null
+            : $cart->items->map(fn ($i) => "{$i->product->name} × {$i->quantity}")->implode(', ');
+        $cartTotal = is_string($orderedProduct) && $orderedProduct !== ''
+            ? null
+            : '৳'.number_format((float) $cart->grand_total, 0);
+
         $nextField = $this->getNextMissingField($draft);
         $nextPrompt = $this->promptNextMissingField($draft, $isBangla);
         $readyToConfirm = $nextField === null;
@@ -1151,15 +1287,19 @@ class ActionDispatcher
             'reply' => $isBangla
                 ? "তথ্য সেট করা হয়েছে। {$nextPrompt}"
                 : "Updated your details. {$nextPrompt}",
-            'data' => [
+            'data' => array_filter([
                 'navigate_to' => '/checkout',
                 'checkout_url' => '/checkout',
                 'checkout_fields' => $draft,
+                'ordered_product' => $orderedProduct,
+                'cart_items' => $itemsText,
+                'cart_total' => $cartTotal,
                 'ready_to_confirm' => $readyToConfirm,
-            ],
+            ], fn ($v) => $v !== null),
             'new_state' => [
                 'checkout_draft' => $draft,
                 'awaiting_checkout_field' => $nextField,
+                'checkout_ordered_product' => $orderedProduct,
             ],
         ];
     }
@@ -1210,22 +1350,31 @@ class ActionDispatcher
      */
     private function promptNextMissingField(array $draft, bool $isBangla): string
     {
+        $missing = [];
         if (empty($draft['customer_name'])) {
-            return $isBangla ? 'দয়া করে আপনার পুরো নাম বলুন (যেমন: নাম: ... )।' : 'Please tell me your full name.';
+            $missing[] = $isBangla ? 'পুরো নাম' : 'Full Name';
         }
         if (empty($draft['customer_phone'])) {
-            return $isBangla ? 'আপনার মোবাইল নম্বরটি দিন (যেমন: 017XXXXXXXX)।' : 'Please provide your mobile number.';
+            $missing[] = $isBangla ? 'মোবাইল নাম্বার' : 'Mobile Number';
         }
         if (empty($draft['address_line_1'])) {
-            return $isBangla ? 'আপনার বাসা/রাস্তার ঠিকানা বলুন।' : 'Please provide your street address.';
+            $missing[] = $isBangla ? 'বাসা/রোড ঠিকানা' : 'Street/House/Road Address';
         }
         if (empty($draft['city'])) {
-            return $isBangla ? 'আপনার শহরের নাম বলুন (যেমন: Dhaka)।' : 'Please tell me your city (e.g. Dhaka).';
+            $missing[] = $isBangla ? 'বিভাগ/জেলা/থানা' : 'Division/District/Thana';
+        }
+
+        if ($missing !== []) {
+            $list = implode(', ', $missing);
+
+            return $isBangla
+                ? "অনুগ্রহ করে একসাথে আপনার {$list} দিন।"
+                : "Please provide your {$list} together in one message.";
         }
 
         return $isBangla
-            ? 'সব তথ্য পূরণ হয়েছে! এখন অর্ডার সম্পন্ন করতে বলুন "অর্ডার কনফার্ম করো"।'
-            : 'All details are filled! Say "Confirm order" to complete your purchase.';
+            ? 'সব তথ্য পূরণ হয়েছে! এখন অর্ডার সম্পন্ন করতে "Confirm Order" চাপুন বা বলুন "অর্ডার কনফার্ম করো"। '
+            : 'All details are filled! Tap "Confirm Order" or say "Confirm order" to complete your purchase.';
     }
 
     private function handleSelectAddress(?User $user, array $state, bool $isBangla): array
@@ -1294,7 +1443,7 @@ class ActionDispatcher
         }
 
         $draft = $this->buildInitialDraft($user, $state);
-        foreach (['customer_name', 'customer_phone', 'customer_email', 'address_line_1', 'city', 'payment_method'] as $field) {
+        foreach (['customer_name', 'customer_phone', 'customer_email', 'address_line_1', 'division', 'city', 'thana', 'payment_method'] as $field) {
             if (! empty($params[$field])) {
                 $draft[$field] = trim((string) $params[$field]);
             }

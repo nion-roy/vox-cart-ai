@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Web\StoreContactMessageRequest;
 use App\Services\BlogPostService;
 use App\Services\ContactMessageService;
+use App\Services\LandingPageService;
 use App\Services\WebsitePageService;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
@@ -17,6 +18,7 @@ class WebsitePageController extends Controller
         private readonly WebsitePageService $pageService,
         private readonly BlogPostService $blogService,
         private readonly ContactMessageService $contactService,
+        private readonly LandingPageService $landingPageService,
     ) {}
 
     public function about(): Response
@@ -66,6 +68,16 @@ class WebsitePageController extends Controller
 
         return Inertia::render('Storefront/PolicyPage', [
             'page' => $this->pageService->getPage($slug),
+        ]);
+    }
+
+    public function landingPage(string $slug): Response
+    {
+        $page = $this->landingPageService->findPublishedBySlug($slug);
+        abort_if($page === null, 404);
+
+        return Inertia::render('Storefront/LandingPage', [
+            'landingPage' => $page,
         ]);
     }
 }

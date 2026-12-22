@@ -71,7 +71,12 @@ export function useSpeech(defaultLanguage = 'en-US') {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
             mediaRecorderRef.current.stop();
         }
-        recognitionRef.current?.stop();
+        try {
+            recognitionRef.current?.stop();
+        } catch {
+            // ignore
+        }
+        recognitionRef.current = null;
         setListening(false);
     }, []);
 
@@ -112,8 +117,17 @@ export function useSpeech(defaultLanguage = 'en-US') {
     );
 
     const startListening = useCallback(
-        async (onFinalTranscript: (text: string) => void, options?: { holdToTalk?: boolean }) => {
+        async (
+            onFinalTranscript: (text: string) => void,
+            options?: {
+                holdToTalk?: boolean;
+                onAudioRecorded?: (blob: Blob, mimeType: string) => Promise<void> | void;
+                onInterimTranscript?: (text: string) => void;
+            }
+        ) => {
             const holdToTalk = Boolean(options?.holdToTalk);
+            const onAudioRecorded = options?.onAudioRecorded;
+            const onInterimTranscript = options?.onInterimTranscript;
             abortedStartRef.current = false;
 
             if (typeof window !== 'undefined' && !window.isSecureContext) {
@@ -131,13 +145,65 @@ export function useSpeech(defaultLanguage = 'en-US') {
             setError(null);
             setTranscript('');
 
+            if (holdToTalk && legacySpeechSupported && onInterimTranscript) {
+                const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (SpeechRec) {
+                    try {
+                        const rec = new SpeechRec();
+                        rec.lang = language;
+                        rec.interimResults = true;
+                        rec.continuous = true;
+
+                        let latestText = '';
+                        rec.onresult = (event) => {
+                            let combined = '';
+                            for (let i = 0; i < event.results.length; i += 1) {
+                                const chunk = event.results[i]?.[0]?.transcript ?? '';
+                                if (chunk) {
+                                    combined += (combined ? ' ' : '') + chunk.trim();
+                                }
+                            }
+                            latestText = combined.trim();
+                            setTranscript(latestText);
+                            onInterimTranscript(latestText);
+                        };
+
+                        rec.onerror = () => {
+                            setListening(false);
+                        };
+
+                        rec.onend = () => {
+                            setListening(false);
+                            setTranscript('');
+                            recognitionRef.current = null;
+                            if (latestText) {
+                                onFinalTranscript(latestText);
+                            }
+                        };
+
+                        recognitionRef.current = rec;
+                        setListening(true);
+                        rec.start();
+                        return;
+                    } catch {
+                        // Fall through to MediaRecorder if SpeechRecognition fails to start
+                    }
+                }
+            }
+
             if (!mediaSupported) {
                 startLegacyRecognition(onFinalTranscript);
                 return;
             }
 
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true,
+                    },
+                });
                 if (abortedStartRef.current) {
                     stream.getTracks().forEach((track) => track.stop());
                     setListening(false);
@@ -171,12 +237,22 @@ export function useSpeech(defaultLanguage = 'en-US') {
                     cleanupAudio();
                     setListening(false);
 
-                    if (chunks.length === 0) return;
+                    if (chunks.length === 0) {
+                        return;
+                    }
                     const blob = new Blob(chunks, { type: mimeType });
-                    if (blob.size < 500) return;
+                    if (blob.size < 500) {
+                        return;
+                    }
 
-                    setTranscript('Transcribing...');
+                    setTranscript('Processing...');
                     try {
+                        if (onAudioRecorded) {
+                            await onAudioRecorded(blob, mimeType);
+                            setTranscript('');
+                            return;
+                        }
+
                         const formData = new FormData();
                         const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
                         formData.append('audio', blob, `voice.${ext}`);
@@ -188,12 +264,9 @@ export function useSpeech(defaultLanguage = 'en-US') {
                         setTranscript('');
                         if (text) {
                             onFinalTranscript(text);
-                        } else {
-                            setError('No speech detected. Please try speaking again.');
                         }
                     } catch {
                         setTranscript('');
-                        setError('Could not transcribe voice. Please try again or type below.');
                     }
                 };
 
@@ -206,27 +279,31 @@ export function useSpeech(defaultLanguage = 'en-US') {
                         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
                         if (AudioCtx) {
                             const ctx = new AudioCtx();
+                            if (ctx.state === 'suspended') {
+                                ctx.resume().catch(() => {});
+                            }
                             audioContextRef.current = ctx;
                             const source = ctx.createMediaStreamSource(stream);
                             const analyser = ctx.createAnalyser();
                             analyser.fftSize = 512;
                             source.connect(analyser);
 
-                            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+                            const timeData = new Uint8Array(analyser.fftSize);
                             let spokeAtLeastOnce = false;
                             let lastSpeechAt = Date.now();
 
                             silenceTimerRef.current = window.setInterval(() => {
-                                analyser.getByteFrequencyData(dataArray);
-                                let sum = 0;
-                                for (let i = 0; i < dataArray.length; i += 1) {
-                                    sum += dataArray[i];
+                                analyser.getByteTimeDomainData(timeData);
+                                let sumSq = 0;
+                                for (let i = 0; i < timeData.length; i += 1) {
+                                    const normalized = (timeData[i] - 128) / 128;
+                                    sumSq += normalized * normalized;
                                 }
-                                const avg = sum / dataArray.length;
-                                if (avg > 10) {
+                                const rms = Math.sqrt(sumSq / timeData.length);
+                                if (rms > 0.025) {
                                     spokeAtLeastOnce = true;
                                     lastSpeechAt = Date.now();
-                                } else if (spokeAtLeastOnce && Date.now() - lastSpeechAt > 1600) {
+                                } else if (spokeAtLeastOnce && Date.now() - lastSpeechAt > 1800) {
                                     if (recorder.state !== 'inactive') {
                                         recorder.stop();
                                     }

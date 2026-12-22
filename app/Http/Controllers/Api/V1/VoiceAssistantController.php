@@ -35,6 +35,33 @@ class VoiceAssistantController extends Controller
         return response()->json($result);
     }
 
+    public function audioMessage(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'audio' => ['required', 'file', 'max:10240'],
+            'language' => ['sometimes', 'string', 'max:20'],
+            'page_path' => ['nullable', 'string', 'max:255'],
+            'live_transcript' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $file = $request->file('audio');
+        $bytes = file_get_contents($file->getRealPath()) ?: '';
+        $mimeType = $file->getMimeType() ?: 'audio/webm';
+        $languageHint = $validated['language'] ?? config('ai.voice.default_language', 'bn-BD');
+
+        $result = $this->voiceService->handleAudioMessage(
+            $request->user(),
+            $this->cartService->resolveGuestToken($request),
+            $bytes,
+            $mimeType,
+            $languageHint,
+            $validated['page_path'] ?? null,
+            $validated['live_transcript'] ?? null,
+        );
+
+        return response()->json($result);
+    }
+
     public function transcribe(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -78,30 +105,12 @@ class VoiceAssistantController extends Controller
 
         $recent = $conversation->messages()
             ->latest('id')
-            ->limit(30)
+            ->limit(100)
             ->get(['id', 'role', 'content', 'language', 'intent', 'structured_payload', 'created_at']);
-
-        if ($recent->isEmpty() || $recent->first()->created_at->lt(now()->subHour())) {
-            return response()->json([
-                'conversation_id' => $conversation->id,
-                'messages' => [],
-            ]);
-        }
-
-        // Keep only the current continuous session (break if > 1 hour inactivity gap between messages)
-        $sessionMessages = collect();
-        $prevTime = null;
-        foreach ($recent as $msg) {
-            if ($prevTime !== null && $msg->created_at->diffInSeconds($prevTime) > 3600) {
-                break;
-            }
-            $sessionMessages->push($msg);
-            $prevTime = $msg->created_at;
-        }
 
         return response()->json([
             'conversation_id' => $conversation->id,
-            'messages' => $sessionMessages->reverse()->values(),
+            'messages' => $recent->reverse()->values(),
         ]);
     }
 

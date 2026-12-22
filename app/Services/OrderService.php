@@ -310,4 +310,42 @@ class OrderService
             'shipment',
         ]);
     }
+
+    public function trackByOrderNumberAndPhone(string $orderNumber, string $phone): ?Order
+    {
+        $normalizedOrderNumber = strtoupper(trim($orderNumber));
+        $digits = preg_replace('/\D+/', '', $phone) ?? '';
+        if ($normalizedOrderNumber === '' || strlen($digits) < 8) {
+            return null;
+        }
+
+        $suffix = strlen($digits) >= 10 ? substr($digits, -10) : $digits;
+
+        return Order::query()
+            ->select([
+                'id',
+                'order_number',
+                'customer_name',
+                'customer_phone',
+                'status',
+                'payment_status',
+                'payment_method',
+                'subtotal',
+                'discount_amount',
+                'shipping_charge',
+                'grand_total',
+                'created_at',
+            ])
+            ->where('order_number', $normalizedOrderNumber)
+            ->where(function ($q) use ($phone, $suffix): void {
+                $q->where('customer_phone', trim($phone))
+                    ->orWhere('customer_phone', 'like', "%{$suffix}");
+            })
+            ->with([
+                'items:id,order_id,product_name,variant_name,unit_price,quantity,line_total',
+                'shipment',
+                'statusHistories:id,order_id,from_status,to_status,note,created_at',
+            ])
+            ->first();
+    }
 }

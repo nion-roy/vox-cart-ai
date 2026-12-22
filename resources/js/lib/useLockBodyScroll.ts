@@ -7,7 +7,10 @@ function hasScrollableParent(target: EventTarget | null): boolean {
     while (el && el !== document.body && el !== document.documentElement) {
         const style = window.getComputedStyle(el);
         const overflowY = style.overflowY;
-        if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight) {
+        const overflowX = style.overflowX;
+        const canScrollY = (overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+        const canScrollX = (overflowX === 'auto' || overflowX === 'scroll') && el.scrollWidth > el.clientWidth;
+        if (canScrollY || canScrollX) {
             return true;
         }
         el = el.parentElement;

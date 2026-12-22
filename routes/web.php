@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\AdminCatalogController;
 use App\Http\Controllers\Admin\AdminCategoryController;
 use App\Http\Controllers\Admin\AdminContactMessageController;
 use App\Http\Controllers\Admin\AdminDashboardController;
+use App\Http\Controllers\Admin\AdminLandingPageController;
 use App\Http\Controllers\Admin\AdminOperationsController;
 use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Api\V1\CartController;
@@ -26,6 +27,7 @@ Route::get('/contact', [WebsitePageController::class, 'contact'])->name('contact
 Route::post('/contact', [WebsitePageController::class, 'submitContact'])->name('contact.submit');
 Route::get('/blog', [WebsitePageController::class, 'blog'])->name('blog');
 Route::get('/blog/{slug}', [WebsitePageController::class, 'blogShow'])->name('blog.show');
+Route::get('/lp/{slug}', [WebsitePageController::class, 'landingPage'])->name('landing.show');
 Route::get('/returns-refunds', fn () => app(WebsitePageController::class)->policy('returns'))->name('returns-refunds');
 Route::get('/shipping-policy', fn () => app(WebsitePageController::class)->policy('shipping'))->name('shipping-policy');
 Route::get('/terms', fn () => app(WebsitePageController::class)->policy('terms'))->name('terms');
@@ -47,6 +49,7 @@ Route::get('/checkout', [CartPageController::class, 'checkout'])->name('checkout
 Route::post('/checkout-api', [CheckoutController::class, 'store']);
 Route::post('/checkout-api/lead', [CheckoutController::class, 'captureLead']);
 Route::get('/checkout/success/{order:order_number}', [CartPageController::class, 'thankYou'])->name('checkout.thank-you');
+Route::post('/track-order', [OrderPageController::class, 'track'])->middleware('throttle:20,1')->name('orders.track');
 
 Route::middleware('auth')->group(function (): void {
     Route::post('/products/{product}/reviews', [CatalogController::class, 'storeReview'])->name('catalog.reviews.store');
@@ -142,6 +145,12 @@ Route::middleware(['auth', 'role:super-admin,admin,manager'])->prefix('admin')->
     Route::patch('/website/contact-messages/{contactMessage}/read', [AdminContactMessageController::class, 'markRead'])->name('website.contact-messages.read');
     Route::post('/website/contact-messages/{contactMessage}/reply', [AdminContactMessageController::class, 'reply'])->name('website.contact-messages.reply');
     Route::delete('/website/contact-messages/{contactMessage}', [AdminContactMessageController::class, 'destroy'])->name('website.contact-messages.destroy');
+    Route::get('/website/landing-builder', [AdminLandingPageController::class, 'index'])->name('website.landing-builder');
+    Route::get('/website/landing-builder/create', [AdminLandingPageController::class, 'create'])->name('website.landing-builder.create');
+    Route::post('/website/landing-builder', [AdminLandingPageController::class, 'store'])->name('website.landing-builder.store');
+    Route::get('/website/landing-builder/{landingPage}/edit', [AdminLandingPageController::class, 'edit'])->name('website.landing-builder.edit');
+    Route::put('/website/landing-builder/{landingPage}', [AdminLandingPageController::class, 'update'])->name('website.landing-builder.update');
+    Route::delete('/website/landing-builder/{landingPage}', [AdminLandingPageController::class, 'destroy'])->name('website.landing-builder.destroy');
 });
 
 Route::middleware('guest')->group(function (): void {

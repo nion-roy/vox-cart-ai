@@ -165,8 +165,12 @@ export function Header({ onOpenVoice, onOpenCart, cartCount = 0 }: HeaderProps) 
                 <div className="hidden items-center gap-5 md:flex">
                     <button
                         type="button"
-                        onClick={() => (auth.user ? router.visit('/orders') : openAuth('login'))}
-                        className="flex flex-col items-center gap-0.5 text-[11px] font-medium text-zinc-700 transition-colors hover:text-primary"
+                        onClick={() => {
+                            if (typeof window !== 'undefined') {
+                                window.dispatchEvent(new CustomEvent('voxcart:open-track-order'));
+                            }
+                        }}
+                        className="flex cursor-pointer flex-col items-center gap-0.5 text-[11px] font-medium text-zinc-700 transition-colors hover:text-primary"
                     >
                         <MapPin className="h-5 w-5 stroke-[1.75]" />
                         <span>Track Order</span>
@@ -305,8 +309,22 @@ export function Header({ onOpenVoice, onOpenCart, cartCount = 0 }: HeaderProps) 
                     </div>
                 </div>
 
-                {/* Mobile Right Wishlist & Cart Buttons */}
+                {/* Mobile Right Track Order, Wishlist & Cart Buttons */}
                 <div className="flex items-center gap-1 md:hidden">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                            if (typeof window !== 'undefined') {
+                                window.dispatchEvent(new CustomEvent('voxcart:open-track-order'));
+                            }
+                        }}
+                        aria-label="Track order"
+                        title="Track Order"
+                    >
+                        <MapPin className="h-5 w-5" />
+                    </Button>
                     {wishlistCount > 0 && (
                         <Button
                             type="button"

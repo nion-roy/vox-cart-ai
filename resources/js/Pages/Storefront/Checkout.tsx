@@ -123,33 +123,104 @@ export default function Checkout({ cart: initialCart, shippingMethods = [], addr
     useEffect(() => {
         if (typeof window === 'undefined') return;
 
+        const normalizeLocationAlias = (raw: string): string => {
+            const trimmed = raw.trim().toLowerCase();
+            const aliases: Record<string, string> = {
+                chittagong: 'Chattogram',
+                comilla: 'Cumilla',
+                bogra: 'Bogura',
+                jessore: 'Jashore',
+                barisal: 'Barishal',
+                'ঢাকা': 'Dhaka',
+                'চট্টগ্রাম': 'Chattogram',
+                'সিলেট': 'Sylhet',
+                'রাজশাহী': 'Rajshahi',
+                'খুলনা': 'Khulna',
+                'বরিশাল': 'Barishal',
+                'রংপুর': 'Rangpur',
+                'ময়মনসিংহ': 'Mymensingh',
+                'ময়মনসিংহ': 'Mymensingh',
+                'গাজীপুর': 'Gazipur',
+                'নারায়ণগঞ্জ': 'Narayanganj',
+                'নারায়ণগঞ্জ': 'Narayanganj',
+                'কুমিল্লা': 'Cumilla',
+                'বগুড়া': 'Bogura',
+                'বগুড়া': 'Bogura',
+                'যশোর': 'Jashore',
+                'মিরপুর': 'Mirpur',
+                'উত্তরা': 'Uttara',
+                'ধানমন্ডি': 'Dhanmondi',
+                'গুলশান': 'Gulshan',
+                'বনানী': 'Banani',
+                'সাভার': 'Savar',
+                'মোহাম্মদপুর': 'Mohammadpur',
+            };
+            return aliases[trimmed] ?? raw.trim();
+        };
+
+        const findByThanaName = (thanaNeedle: string) => {
+            const norm = normalizeLocationAlias(thanaNeedle).toLowerCase();
+            for (const div of bdLocations.divisions) {
+                for (const dist of div.districts) {
+                    const matched = dist.thanas.find(
+                        (t) => t.toLowerCase() === norm || norm.includes(t.toLowerCase())
+                    );
+                    if (matched) {
+                        return { div, dist, thana: matched };
+                    }
+                }
+            }
+            return null;
+        };
+
         const applyDraft = (fields: Record<string, string>) => {
             if (fields.customer_name) setCustomerName(fields.customer_name);
             if (fields.customer_phone) setCustomerPhone(fields.customer_phone);
             if (fields.customer_email) setCustomerEmail(fields.customer_email);
             if (fields.address_line_1) setAddressLine1(fields.address_line_1);
-            if (fields.city) {
-                const matchedDiv = findDivisionByDistrict(fields.city);
+
+            const cityNorm = fields.city ? normalizeLocationAlias(fields.city) : '';
+            const thanaNorm = fields.thana ? normalizeLocationAlias(fields.thana) : '';
+            const divNorm = fields.division ? normalizeLocationAlias(fields.division) : '';
+            const addrNorm = normalizeLocationAlias(fields.address_line_1 ?? '').toLowerCase();
+
+            const matchedDivByCity = cityNorm ? findDivisionByDistrict(cityNorm) : undefined;
+            const matchedByThana = thanaNorm
+                ? findByThanaName(thanaNorm)
+                : addrNorm
+                  ? findByThanaName(addrNorm)
+                  : null;
+
+            if (matchedDivByCity) {
+                const matchedDist =
+                    matchedDivByCity.districts.find((d) => d.name.toLowerCase() === cityNorm.toLowerCase()) ??
+                    matchedDivByCity.districts[0];
+                setDivision(matchedDivByCity.name);
+                setDistrict(matchedDist.name);
+                const resolvedThana =
+                    (thanaNorm
+                        ? matchedDist.thanas.find((t) => t.toLowerCase() === thanaNorm.toLowerCase())
+                        : undefined) ??
+                    matchedDist.thanas.find((t) => addrNorm.includes(t.toLowerCase())) ??
+                    (matchedByThana && matchedByThana.dist.name === matchedDist.name ? matchedByThana.thana : undefined) ??
+                    matchedDist.thanas[0] ??
+                    '';
+                setThana(resolvedThana);
+            } else if (matchedByThana) {
+                setDivision(matchedByThana.div.name);
+                setDistrict(matchedByThana.dist.name);
+                setThana(matchedByThana.thana);
+            } else if (divNorm) {
+                const matchedDiv = bdLocations.divisions.find((d) => d.name.toLowerCase() === divNorm.toLowerCase());
                 if (matchedDiv) {
-                    const matchedDist =
-                        matchedDiv.districts.find((d) => d.name.toLowerCase() === fields.city.toLowerCase()) ??
-                        matchedDiv.districts[0];
                     setDivision(matchedDiv.name);
-                    setDistrict(matchedDist.name);
-                    const addrLower = (fields.address_line_1 ?? '').toLowerCase();
-                    const matchedThana =
-                        (fields.thana
-                            ? matchedDist.thanas.find((t) => t.toLowerCase() === fields.thana.toLowerCase())
-                            : undefined) ??
-                        matchedDist.thanas.find((t) => addrLower.includes(t.toLowerCase())) ??
-                        matchedDist.thanas[0] ??
-                        '';
-                    setThana(matchedThana);
-                } else {
-                    setDistrict(fields.city);
+                    setDistrict(matchedDiv.districts[0].name);
+                    setThana(matchedDiv.districts[0].thanas[0] ?? '');
                 }
+            } else if (cityNorm) {
+                setDistrict(cityNorm);
             }
-            if (fields.thana) setThana(fields.thana);
+
             if (fields.payment_method && ['cod', 'sslcommerz', 'bkash'].includes(fields.payment_method)) {
                 setPaymentMethod(fields.payment_method as 'cod' | 'sslcommerz' | 'bkash');
             }

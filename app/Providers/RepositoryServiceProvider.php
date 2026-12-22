@@ -16,9 +16,11 @@ use App\Repositories\Contracts\AdminProductRepositoryInterface;
 use App\Repositories\Contracts\BlogPostRepositoryInterface;
 use App\Repositories\Contracts\CatalogRepositoryInterface;
 use App\Repositories\Contracts\ContactMessageRepositoryInterface;
+use App\Repositories\Contracts\LandingPageRepositoryInterface;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Repositories\Eloquent\BlogPostRepository;
 use App\Repositories\Eloquent\ContactMessageRepository;
+use App\Repositories\Eloquent\LandingPageRepository;
 use App\Repositories\UserRepository;
 use Illuminate\Support\ServiceProvider;
 
@@ -35,5 +37,6 @@ class RepositoryServiceProvider extends ServiceProvider
         $this->app->bind(AdminBrandRepositoryInterface::class, AdminBrandRepository::class);
         $this->app->bind(BlogPostRepositoryInterface::class, BlogPostRepository::class);
         $this->app->bind(ContactMessageRepositoryInterface::class, ContactMessageRepository::class);
+        $this->app->bind(LandingPageRepositoryInterface::class, LandingPageRepository::class);
     }
 }

@@ -7,6 +7,7 @@ import { MobileBottomNav } from '@/components/shared/MobileBottomNav';
 import { CartModal } from '@/components/storefront/CartModal';
 import { WishlistModal } from '@/components/storefront/WishlistModal';
 import { ProductQuickViewModal } from '@/components/storefront/ProductQuickViewModal';
+import { TrackOrderModal } from '@/components/storefront/TrackOrderModal';
 import { useToast } from '@/components/shared/ToastProvider';
 import { VoiceAssistantPanel } from '@/components/voice/VoiceAssistantPanel';
 import type { PageProps } from '@/types';
@@ -27,6 +28,7 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
     const [liveCartCount, setLiveCartCount] = useState<number>(resolvedInitialCount);
     const [cartOpen, setCartOpen] = useState(false);
     const [wishlistOpen, setWishlistOpen] = useState(false);
+    const [trackOrderOpen, setTrackOrderOpen] = useState(false);
     const [stickyBarVisible, setStickyBarVisible] = useState(false);
     const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
     const [voiceOpen, setVoiceOpen] = useState<boolean>(() => {
@@ -60,6 +62,7 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
         const onOpenVoice = () => toggleVoice(true);
         const onOpenCart = () => setCartOpen(true);
         const onOpenWishlist = () => setWishlistOpen(true);
+        const onOpenTrackOrder = () => setTrackOrderOpen(true);
         const onStickyBar = (event: Event) => {
             const custom = event as CustomEvent<{ visible?: boolean }>;
             setStickyBarVisible(Boolean(custom.detail?.visible));
@@ -71,12 +74,14 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
         window.addEventListener('voxcart:open-voice', onOpenVoice);
         window.addEventListener('voxcart:open-cart', onOpenCart);
         window.addEventListener('voxcart:open-wishlist', onOpenWishlist);
+        window.addEventListener('voxcart:open-track-order', onOpenTrackOrder);
         window.addEventListener('voxcart:sticky-bar', onStickyBar);
         window.addEventListener('voxcart:mobile-search', onMobileSearch);
         return () => {
             window.removeEventListener('voxcart:open-voice', onOpenVoice);
             window.removeEventListener('voxcart:open-cart', onOpenCart);
             window.removeEventListener('voxcart:open-wishlist', onOpenWishlist);
+            window.removeEventListener('voxcart:open-track-order', onOpenTrackOrder);
             window.removeEventListener('voxcart:sticky-bar', onStickyBar);
             window.removeEventListener('voxcart:mobile-search', onMobileSearch);
         };
@@ -92,13 +97,12 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
 
     useEffect(() => {
         if (typeof window === 'undefined' || hasAutoOpenedOnThisPageLoad || voiceOpen) return;
-        if (window.sessionStorage.getItem('voxcart_voice_open') === '0') return;
 
         const timer = setTimeout(() => {
             hasAutoOpenedOnThisPageLoad = true;
             setVoiceOpen(true);
             window.sessionStorage.setItem('voxcart_voice_open', '1');
-        }, 2500);
+        }, 1500);
 
         return () => clearTimeout(timer);
     }, [voiceOpen]);
@@ -126,18 +130,21 @@ export function AppLayout({ title, children, cartCount }: AppLayoutProps) {
                 <button
                     type="button"
                     onClick={() => toggleVoice(true)}
-                    className={`fixed right-4 z-40 flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-all hover:bg-primary/90 print:hidden sm:right-5 ${
+                    className={`group fixed right-4 z-40 flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-gradient-to-br from-primary to-indigo-600 text-primary-foreground shadow-xl shadow-primary/30 ring-4 ring-primary/15 transition-all duration-200 hover:scale-105 hover:shadow-2xl print:hidden sm:right-5 ${
                         stickyBarVisible || mobileSearchOpen ? 'bottom-36 md:bottom-5' : 'bottom-20 md:bottom-5'
                     }`}
+                    title="Open Voice AI Assistant"
                     aria-label="Open Voice AI Assistant"
                 >
-                    <Mic className="h-6 w-6" />
+                    <span className="absolute inset-0 animate-ping rounded-full bg-primary/25 [animation-duration:2.6s]" />
+                    <Mic className="relative h-6 w-6 transition-transform group-hover:scale-110" />
                 </button>
             )}
 
             <VoiceAssistantPanel open={voiceOpen} onClose={() => toggleVoice(false)} />
             <CartModal open={cartOpen} onClose={() => setCartOpen(false)} />
             <WishlistModal open={wishlistOpen} onClose={() => setWishlistOpen(false)} />
+            <TrackOrderModal open={trackOrderOpen} onOpenChange={setTrackOrderOpen} />
             <ProductQuickViewModal />
         </div>
     );
