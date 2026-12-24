@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Services\Admin\AdminAttributeService;
 use App\Services\Admin\AdminProductService;
 use App\Services\CatalogService;
+use App\Support\AdminDateRange;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -30,6 +31,8 @@ class AdminProductController extends Controller
             ? (int) $request->input('per_page')
             : 10;
 
+        $range = AdminDateRange::fromRequest($request);
+
         $filters = [
             'search' => trim((string) $request->input('search', '')),
             'category_id' => trim((string) $request->input('category_id', '')),
@@ -38,6 +41,8 @@ class AdminProductController extends Controller
             'product_type' => trim((string) $request->input('product_type', '')),
             'preorder' => trim((string) $request->input('preorder', '')),
             'stock_status' => trim((string) $request->input('stock_status', '')),
+            'date_from' => $range->from,
+            'date_to' => $range->to,
             'per_page' => $perPage,
         ];
 

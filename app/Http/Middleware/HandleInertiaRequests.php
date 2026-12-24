@@ -7,8 +7,10 @@ use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Category;
 use App\Services\CartService;
+use App\Support\AdminDateRange;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -67,29 +69,32 @@ class HandleInertiaRequests extends Middleware
                     'name' => $user->name,
                     'email' => $user->email,
                     'phone' => $user->phone,
+                    'avatar_url' => $user->avatar_url,
                     'preferred_language' => $user->preferred_language,
                     'is_admin' => $isAdmin,
                     'roles' => $roleSlugs,
                 ] : null,
             ],
             'flash' => [
-                'success' => fn () => $request->session()->get('success'),
-                'error' => fn () => $request->session()->get('error'),
-                'warning' => fn () => $request->session()->get('warning'),
-                'info' => fn () => $request->session()->get('info'),
+                'success' => fn () => $request->hasSession() ? $request->session()->get('success') : null,
+                'error' => fn () => $request->hasSession() ? $request->session()->get('error') : null,
+                'warning' => fn () => $request->hasSession() ? $request->session()->get('warning') : null,
+                'info' => fn () => $request->hasSession() ? $request->session()->get('info') : null,
             ],
             'cart_count' => function () use ($request, $user): int {
-                $cartId = null;
+                $query = DB::table('cart_items')
+                    ->join('carts', 'carts.id', '=', 'cart_items.cart_id');
+
                 if ($user) {
-                    $cartId = Cart::query()->where('user_id', $user->id)->value('id');
-                } else {
-                    $token = $this->cartService->resolveGuestToken($request);
-                    if ($token) {
-                        $cartId = Cart::query()->where('guest_token', $token)->value('id');
-                    }
+                    return (int) $query->where('carts.user_id', $user->id)->sum('cart_items.quantity');
                 }
 
-                return $cartId ? (int) CartItem::query()->where('cart_id', $cartId)->sum('quantity') : 0;
+                $token = $this->cartService->resolveGuestToken($request);
+                if (! $token) {
+                    return 0;
+                }
+
+                return (int) $query->where('carts.guest_token', $token)->sum('cart_items.quantity');
             },
             'nav_categories' => fn () => Cache::remember('catalog.nav_categories', 300, fn () => Category::query()
                 ->active()
@@ -107,6 +112,9 @@ class HandleInertiaRequests extends Middleware
                 ->limit(16)
                 ->get()
                 ->toArray()),
+            'admin_date_filter' => $request->is('admin*') && $request->hasSession()
+                ? fn () => AdminDateRange::fromRequest($request)->toArray()
+                : null,
         ];
     }
 }

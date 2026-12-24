@@ -38,7 +38,11 @@ class AdminProductService
     {
         $products = $this->productRepository->paginateForAdmin($filters, $perPage);
         $productIds = $products->getCollection()->pluck('id')->all();
-        $profitLossByProduct = $this->productRepository->getProfitLossStatsForProducts($productIds);
+        $profitLossByProduct = $this->productRepository->getProfitLossStatsForProducts(
+            $productIds,
+            $filters['date_from'] ?? null,
+            $filters['date_to'] ?? null,
+        );
 
         $products->getCollection()->transform(function (Product $product) use ($profitLossByProduct): Product {
             $stats = $profitLossByProduct[$product->id] ?? [

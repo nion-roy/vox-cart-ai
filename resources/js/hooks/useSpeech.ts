@@ -145,7 +145,7 @@ export function useSpeech(defaultLanguage = 'en-US') {
             setError(null);
             setTranscript('');
 
-            if (holdToTalk && legacySpeechSupported && onInterimTranscript) {
+            if (holdToTalk && legacySpeechSupported && onInterimTranscript && language !== 'auto') {
                 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
                 if (SpeechRec) {
                     try {

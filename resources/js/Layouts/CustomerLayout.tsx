@@ -28,6 +28,7 @@ export function CustomerLayout({ title, children }: CustomerLayoutProps) {
                         currentUrl={currentUrl}
                         userName={user?.name}
                         userEmail={user?.email}
+                        userAvatar={user?.avatar_url}
                         onOpenVoice={openVoice}
                     />
                     <div className="min-w-0 lg:col-span-9">{children}</div>

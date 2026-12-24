@@ -1,8 +1,9 @@
 export interface AuthUser {
     id: number;
     name: string;
-    email: string;
+    email: string | null;
     phone: string | null;
+    avatar_url?: string | null;
     preferred_language: 'en' | 'bn';
     is_admin: boolean;
     roles: string[];
@@ -36,6 +37,10 @@ export interface PageProps {
     cart_count?: number;
     nav_categories?: CategorySummary[];
     nav_brands?: BrandSummary[];
+    admin_date_filter?: {
+        from: string | null;
+        to: string | null;
+    } | null;
     [key: string]: unknown;
 }
 

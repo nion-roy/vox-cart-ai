@@ -14,6 +14,7 @@ use App\Models\StockMovement;
 use App\Services\Admin\AdminProductService;
 use App\Services\CatalogService;
 use App\Services\InventoryService;
+use App\Support\AdminDateRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -164,10 +165,11 @@ class AdminCatalogController extends Controller
             : 10;
         $search = trim((string) $request->input('search', ''));
         $stockStatus = trim((string) $request->input('stock_status', ''));
-        $dateFrom = trim((string) $request->input('date_from', ''));
-        $dateTo = trim((string) $request->input('date_to', ''));
+        $range = AdminDateRange::fromRequest($request);
+        $dateFrom = $range->from ?? '';
+        $dateTo = $range->to ?? '';
 
-        $inventories = Inventory::query()
+        $inventoriesQuery = Inventory::query()
             ->select(['id', 'product_id', 'product_variant_id', 'quantity', 'reserved_quantity', 'sold_quantity', 'low_stock_threshold', 'updated_at'])
             ->with(['product:id,name,slug,sku,cost_price', 'variant:id,name,sku,cost_price'])
             ->when($search !== '', function ($query) use ($search): void {
@@ -178,9 +180,11 @@ class AdminCatalogController extends Controller
             })
             ->when($stockStatus === 'low', fn ($q) => $q->lowStock()->whereRaw('(quantity - reserved_quantity) > 0'))
             ->when($stockStatus === 'out', fn ($q) => $q->whereRaw('(quantity - reserved_quantity) <= 0'))
-            ->when($stockStatus === 'in_stock', fn ($q) => $q->whereRaw('(quantity - reserved_quantity) > 0'))
-            ->when($dateFrom !== '', fn ($q) => $q->whereDate('updated_at', '>=', $dateFrom))
-            ->when($dateTo !== '', fn ($q) => $q->whereDate('updated_at', '<=', $dateTo))
+            ->when($stockStatus === 'in_stock', fn ($q) => $q->whereRaw('(quantity - reserved_quantity) > 0'));
+
+        $range->apply($inventoriesQuery, 'updated_at');
+
+        $inventories = $inventoriesQuery
             ->orderByRaw('(quantity - reserved_quantity) ASC')
             ->paginate($perPage)
             ->withQueryString();
@@ -237,10 +241,11 @@ class AdminCatalogController extends Controller
             : 10;
         $search = trim((string) $request->input('search', ''));
         $type = trim((string) $request->input('type', ''));
-        $dateFrom = trim((string) $request->input('date_from', ''));
-        $dateTo = trim((string) $request->input('date_to', ''));
+        $range = AdminDateRange::fromRequest($request);
+        $dateFrom = $range->from ?? '';
+        $dateTo = $range->to ?? '';
 
-        $batches = StockAdjustmentBatch::query()
+        $batchesQuery = StockAdjustmentBatch::query()
             ->select(['id', 'reference_number', 'user_id', 'type', 'direction', 'reason', 'total_items', 'total_quantity', 'total_cost', 'adjusted_at'])
             ->with([
                 'user:id,name',
@@ -249,9 +254,11 @@ class AdminCatalogController extends Controller
                 'movements.inventory.product:id,name,slug,sku',
                 'movements.inventory.variant:id,name,sku',
             ])
-            ->when($type !== '', fn ($q) => $q->where('type', $type))
-            ->when($dateFrom !== '', fn ($q) => $q->whereDate('adjusted_at', '>=', $dateFrom))
-            ->when($dateTo !== '', fn ($q) => $q->whereDate('adjusted_at', '<=', $dateTo))
+            ->when($type !== '', fn ($q) => $q->where('type', $type));
+
+        $range->apply($batchesQuery, 'adjusted_at');
+
+        $batches = $batchesQuery
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sq) use ($search): void {
                     $sq->where('reference_number', 'like', "%{$search}%")

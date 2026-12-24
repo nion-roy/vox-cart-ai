@@ -9,6 +9,7 @@ use App\Repositories\Contracts\CatalogRepositoryInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 
 class CatalogRepository implements CatalogRepositoryInterface
 {
@@ -115,13 +116,23 @@ class CatalogRepository implements CatalogRepositoryInterface
         }
 
         if (! empty($filters['category'])) {
-            $categoryId = Category::query()->where('slug', (string) $filters['category'])->value('id');
-            $query->where('category_id', $categoryId ?? 0);
+            $categoryMap = Cache::remember(
+                'catalog.category_slug_map',
+                300,
+                fn () => Category::query()->pluck('id', 'slug')->all()
+            );
+            $categoryId = $categoryMap[(string) $filters['category']] ?? 0;
+            $query->where('category_id', $categoryId);
         }
 
         if (! empty($filters['brand'])) {
-            $brandId = Brand::query()->where('slug', (string) $filters['brand'])->value('id');
-            $query->where('brand_id', $brandId ?? 0);
+            $brandMap = Cache::remember(
+                'catalog.brand_slug_map',
+                300,
+                fn () => Brand::query()->pluck('id', 'slug')->all()
+            );
+            $brandId = $brandMap[(string) $filters['brand']] ?? 0;
+            $query->where('brand_id', $brandId);
         }
 
         if (isset($filters['min_price']) && is_numeric($filters['min_price'])) {

@@ -59,7 +59,7 @@ export function MobileBottomNav() {
 
     const handleAccountClick = () => {
         if (auth.user) {
-            router.visit(auth.user.is_admin ? '/admin' : '/orders');
+            router.visit(auth.user.is_admin ? '/admin/dashboard' : '/orders');
             return;
         }
         if (typeof window !== 'undefined') {

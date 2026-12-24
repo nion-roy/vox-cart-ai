@@ -15,6 +15,7 @@ use App\Services\Admin\AdminDashboardService;
 use App\Services\CourierService;
 use App\Services\FraudCheckService;
 use App\Services\OrderService;
+use App\Support\AdminDateRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,9 +31,25 @@ class AdminDashboardController extends Controller
         private readonly FraudCheckService $fraudCheckService,
     ) {}
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
-        return Inertia::render('Admin/Dashboard', $this->dashboardService->getMetrics());
+        return Inertia::render('Admin/Dashboard', $this->dashboardService->getMetrics(AdminDateRange::fromRequest($request)));
+    }
+
+    public function updateDateFilter(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        AdminDateRange::saveToSession(
+            $request,
+            $validated['date_from'] ?? null,
+            $validated['date_to'] ?? null,
+        );
+
+        return back();
     }
 
     public function orders(Request $request): Response
@@ -43,6 +60,7 @@ class AdminDashboardController extends Controller
         $paymentMethod = trim((string) $request->input('payment_method', ''));
         $paymentStatus = trim((string) $request->input('payment_status', ''));
         $courier = trim((string) $request->input('courier', ''));
+        $range = AdminDateRange::fromRequest($request);
 
         $data = $this->dashboardService->getOrdersIndexData(
             $search,
@@ -51,6 +69,7 @@ class AdminDashboardController extends Controller
             $paymentStatus,
             $courier,
             $perPage,
+            $range,
         );
 
         return Inertia::render('Admin/Orders', [
@@ -183,7 +202,7 @@ class AdminDashboardController extends Controller
         $perPage = $this->dashboardService->resolvePerPage($request, 10);
 
         return Inertia::render('Admin/AiLogs', [
-            ...$this->dashboardService->getAiLogs($tab, $search, $status, $perPage),
+            ...$this->dashboardService->getAiLogs($tab, $search, $status, $perPage, AdminDateRange::fromRequest($request)),
             'filters' => [
                 'tab' => $tab,
                 'search' => $search,

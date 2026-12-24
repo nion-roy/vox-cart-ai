@@ -158,8 +158,10 @@ class GeminiProvider extends OpenAiCompatibleProvider
 
             if (empty($decoded['language']) || $decoded['language'] === 'auto') {
                 $decoded['language'] = $detectedLanguage !== 'auto' ? $detectedLanguage : 'en-US';
-            } elseif ($detectedLanguage === 'bn-BD') {
-                $decoded['language'] = 'bn-BD';
+            } elseif (in_array($detectedLanguage, ['bn-BD', 'hi-IN', 'ar-SA'], true)) {
+                $decoded['language'] = $detectedLanguage;
+            } elseif ($detectedLanguage === 'en-US' && str_starts_with((string) $decoded['language'], 'bn')) {
+                $decoded['language'] = 'en-US';
             }
 
             return $decoded;

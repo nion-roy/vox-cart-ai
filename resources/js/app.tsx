@@ -3,6 +3,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { createInertiaApp } from '@inertiajs/react';
 import { ToastProvider } from '@/components/shared/ToastProvider';
+import { GlobalSkeletonLoader } from '@/components/shared/GlobalSkeletonLoader';
 
 const appName = import.meta.env.VITE_APP_NAME || 'VoxCart AI';
 
@@ -22,6 +23,7 @@ createInertiaApp({
     setup({ el, App, props }) {
         createRoot(el).render(
             <ToastProvider>
+                <GlobalSkeletonLoader />
                 <App {...props} />
             </ToastProvider>
         );

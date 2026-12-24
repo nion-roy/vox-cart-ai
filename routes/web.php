@@ -65,7 +65,9 @@ Route::middleware('auth')->group(function (): void {
 });
 
 Route::middleware(['auth', 'role:super-admin,admin,manager'])->prefix('admin')->name('admin.')->group(function (): void {
-    Route::get('/', [AdminDashboardController::class, 'index'])->name('dashboard');
+    Route::redirect('/', '/admin/dashboard');
+    Route::get('/dashboard', [AdminDashboardController::class, 'index'])->name('dashboard');
+    Route::post('/date-filter', [AdminDashboardController::class, 'updateDateFilter'])->name('date-filter');
     Route::get('/products', [AdminProductController::class, 'index'])->name('products');
     Route::get('/products/create', [AdminProductController::class, 'create'])->name('products.create');
     Route::post('/products', [AdminProductController::class, 'store'])->name('products.store');
@@ -154,10 +156,8 @@ Route::middleware(['auth', 'role:super-admin,admin,manager'])->prefix('admin')->
 });
 
 Route::middleware('guest')->group(function (): void {
-    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
-    Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
-    Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login');
+    Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1')->name('register');
     Route::post('/forgot-password/send-otp', [AuthController::class, 'sendOtp'])->middleware('throttle:6,1')->name('password.otp.send');
     Route::post('/forgot-password/reset-otp', [AuthController::class, 'resetWithOtp'])->middleware('throttle:10,1')->name('password.otp.reset');
 });

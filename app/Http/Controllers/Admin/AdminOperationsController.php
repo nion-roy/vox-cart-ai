@@ -23,6 +23,7 @@ use App\Services\AdminOperationsService;
 use App\Services\CheckoutLeadService;
 use App\Services\HomeHeaderService;
 use App\Services\WebsitePageService;
+use App\Support\AdminDateRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -43,7 +44,7 @@ class AdminOperationsController extends Controller
         $status = trim((string) $request->input('status', ''));
 
         return Inertia::render('Admin/Customers', [
-            'customers' => $this->operations->paginateCustomers($search, $status, $perPage),
+            'customers' => $this->operations->paginateCustomers($search, $status, $perPage, AdminDateRange::fromRequest($request)),
             'filters' => [
                 'search' => $search,
                 'status' => $status,
@@ -104,7 +105,7 @@ class AdminOperationsController extends Controller
         $status = trim((string) $request->input('status', ''));
 
         return Inertia::render('Admin/Payments', [
-            'payments' => $this->operations->paginatePayments($search, $gateway, $status, $perPage),
+            'payments' => $this->operations->paginatePayments($search, $gateway, $status, $perPage, AdminDateRange::fromRequest($request)),
             'filters' => [
                 'search' => $search,
                 'gateway' => $gateway,
@@ -154,11 +155,17 @@ class AdminOperationsController extends Controller
 
     public function reviews(Request $request): Response
     {
+        $perPage = $this->operations->resolvePerPage($request, 10);
+        $search = trim((string) $request->input('search', ''));
         $status = trim((string) $request->input('status', ''));
 
         return Inertia::render('Admin/Reviews', [
-            'reviews' => $this->operations->paginateReviews($status, 15),
-            'filters' => ['status' => $status],
+            'reviews' => $this->operations->paginateReviews($search, $status, $perPage, AdminDateRange::fromRequest($request)),
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+                'per_page' => $perPage,
+            ],
         ]);
     }
 
@@ -214,7 +221,7 @@ class AdminOperationsController extends Controller
         $status = trim((string) $request->input('status', ''));
 
         return Inertia::render('Admin/Leads', [
-            'leads' => $this->operations->paginateLeads($search, $status, $perPage),
+            'leads' => $this->operations->paginateLeads($search, $status, $perPage, AdminDateRange::fromRequest($request)),
             'filters' => [
                 'search' => $search,
                 'status' => $status,
@@ -276,7 +283,7 @@ class AdminOperationsController extends Controller
         $category = trim((string) $request->input('category', ''));
 
         return Inertia::render('Admin/AuditLogs', [
-            'logs' => $this->operations->paginateAuditLogs($search, $category, $perPage),
+            'logs' => $this->operations->paginateAuditLogs($search, $category, $perPage, AdminDateRange::fromRequest($request)),
             'filters' => [
                 'search' => $search,
                 'category' => $category,

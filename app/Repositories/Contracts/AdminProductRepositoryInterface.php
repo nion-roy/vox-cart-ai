@@ -17,7 +17,7 @@ interface AdminProductRepositoryInterface
      * @param  array<int, int>  $productIds
      * @return array<int, array<string, float|int>>
      */
-    public function getProfitLossStatsForProducts(array $productIds): array;
+    public function getProfitLossStatsForProducts(array $productIds, ?string $dateFrom = null, ?string $dateTo = null): array;
 
     public function getGlobalSummaryMetrics(): array;
 

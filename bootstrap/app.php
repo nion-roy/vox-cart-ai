@@ -3,6 +3,7 @@
 use App\Http\Middleware\AttachGuestCartToken;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\HandleInertiaRequests;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -47,11 +48,20 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
             $status = $response->getStatusCode();
+
+            if (! $request->expectsJson() && ($status === 405 || $exception instanceof AuthenticationException)) {
+                $status = 404;
+            }
+
             $handledStatuses = app()->hasDebugModeEnabled()
                 ? [403, 404, 419, 503]
                 : [500, 503, 404, 403, 419];
 
             if (! $request->expectsJson() && in_array($status, $handledStatuses, true)) {
+                $inertiaMiddleware = app(HandleInertiaRequests::class);
+                Inertia::version(fn () => $inertiaMiddleware->version($request));
+                Inertia::share($inertiaMiddleware->share($request));
+
                 return Inertia::render('Errors/Error', [
                     'status' => $status,
                 ])

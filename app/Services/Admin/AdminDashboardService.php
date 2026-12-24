@@ -6,15 +6,20 @@ use App\Models\AiActionLog;
 use App\Models\AiProviderLog;
 use App\Models\Brand;
 use App\Models\Category;
+use App\Models\CheckoutLead;
+use App\Models\ContactMessage;
+use App\Models\Coupon;
 use App\Models\Inventory;
 use App\Models\Order;
 use App\Models\Product;
+use App\Models\ProductReview;
 use App\Models\Shipment;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\CourierService;
 use App\Services\FraudCheckService;
 use App\Services\OrderService;
+use App\Support\AdminDateRange;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -54,46 +59,175 @@ class AdminDashboardService
      *
      * @return array<string, mixed>
      */
-    public function getMetrics(): array
+    public function getMetrics(?AdminDateRange $range = null): array
     {
-        return Cache::remember('admin.dashboard.metrics', 60, function (): array {
-            $orderStats = Order::query()
-                ->selectRaw("
-                    COALESCE(SUM(CASE WHEN status NOT IN ('cancelled', 'refunded') THEN grand_total ELSE 0 END), 0) as total_sales,
-                    COUNT(*) as total_orders,
-                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_orders,
-                    SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) as completed_orders,
-                    SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_orders
-                ")
-                ->first();
+        $range ??= new AdminDateRange();
+        $todayStart = now()->startOfDay();
 
-            return [
-                'stats' => [
-                    'total_sales' => (float) ($orderStats->total_sales ?? 0),
-                    'total_orders' => (int) ($orderStats->total_orders ?? 0),
-                    'pending_orders' => (int) ($orderStats->pending_orders ?? 0),
-                    'completed_orders' => (int) ($orderStats->completed_orders ?? 0),
-                    'cancelled_orders' => (int) ($orderStats->cancelled_orders ?? 0),
-                    'total_customers' => User::query()->whereHas('roles', fn ($q) => $q->where('slug', 'customer'))->count(),
-                    'total_products' => Product::query()->count(),
-                    'low_stock_products' => Inventory::query()->lowStock()->count(),
-                ],
-                'recent_orders' => Order::query()
-                    ->select(['id', 'order_number', 'customer_name', 'status', 'payment_status', 'grand_total', 'created_at'])
-                    ->latest('id')
-                    ->limit(8)
-                    ->get(),
-                'top_products' => Product::query()
-                    ->select(['id', 'name', 'sku', 'price', 'sale_price', 'sales_count'])
-                    ->orderByDesc('sales_count')
-                    ->limit(5)
-                    ->get(),
-                'ai_summary' => [
-                    'total_actions' => AiActionLog::query()->count(),
-                    'provider_calls' => AiProviderLog::query()->count(),
-                ],
-            ];
-        });
+        $orderQuery = Order::query()
+            ->selectRaw("
+                COALESCE(SUM(CASE WHEN status NOT IN ('cancelled', 'refunded') THEN grand_total ELSE 0 END), 0) as total_sales,
+                COALESCE(SUM(CASE WHEN created_at >= ? AND status NOT IN ('cancelled', 'refunded') THEN grand_total ELSE 0 END), 0) as today_sales,
+                COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status NOT IN ('cancelled', 'refunded') THEN grand_total ELSE 0 END), 0) as paid_sales,
+                COALESCE(SUM(CASE WHEN payment_status = 'unpaid' AND status NOT IN ('cancelled', 'refunded') THEN grand_total ELSE 0 END), 0) as unpaid_sales,
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN grand_total ELSE 0 END), 0) as pending_valuation,
+                COALESCE(SUM(CASE WHEN status IN ('confirmed', 'processing') THEN grand_total ELSE 0 END), 0) as processing_valuation,
+                COALESCE(SUM(CASE WHEN status = 'shipped' THEN grand_total ELSE 0 END), 0) as shipped_valuation,
+                COALESCE(SUM(CASE WHEN status = 'delivered' THEN grand_total ELSE 0 END), 0) as delivered_valuation,
+                COALESCE(SUM(CASE WHEN status IN ('cancelled', 'refunded') THEN grand_total ELSE 0 END), 0) as cancelled_valuation,
+                COALESCE(SUM(CASE WHEN status NOT IN ('cancelled', 'refunded') THEN discount_amount ELSE 0 END), 0) as total_discounts,
+                COUNT(*) as total_orders,
+                SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) as today_orders,
+                SUM(CASE WHEN payment_status = 'paid' AND status NOT IN ('cancelled', 'refunded') THEN 1 ELSE 0 END) as paid_orders,
+                SUM(CASE WHEN payment_status = 'unpaid' AND status NOT IN ('cancelled', 'refunded') THEN 1 ELSE 0 END) as unpaid_orders,
+                SUM(CASE WHEN payment_method = 'cod' AND status NOT IN ('cancelled', 'refunded') THEN 1 ELSE 0 END) as cod_orders,
+                SUM(CASE WHEN discount_amount > 0 AND status NOT IN ('cancelled', 'refunded') THEN 1 ELSE 0 END) as discounted_orders,
+                SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_orders,
+                SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_orders,
+                SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) as processing_orders,
+                SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) as shipped_orders,
+                SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) as completed_orders,
+                SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_orders,
+                SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) as refunded_orders,
+                SUM(CASE WHEN follow_up_at IS NOT NULL AND status NOT IN ('delivered', 'cancelled', 'refunded') THEN 1 ELSE 0 END) as followup_orders
+            ", [$todayStart, $todayStart]);
+        $range->apply($orderQuery, 'created_at');
+        $orderStats = $orderQuery->first();
+
+        $leadQuery = CheckoutLead::query()
+            ->selectRaw("
+                SUM(CASE WHEN status = 'incomplete' THEN 1 ELSE 0 END) as pending_leads,
+                COALESCE(SUM(CASE WHEN status = 'incomplete' THEN cart_total ELSE 0 END), 0) as leads_potential,
+                SUM(CASE WHEN converted_order_id IS NOT NULL THEN 1 ELSE 0 END) as converted_leads
+            ");
+        $range->apply($leadQuery, 'created_at');
+        $leadStats = $leadQuery->first();
+
+        $productQuery = Product::query()
+            ->selectRaw("
+                COUNT(*) as total_products,
+                SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_products
+            ");
+        $range->apply($productQuery, 'created_at');
+        $productStats = $productQuery->first();
+
+        $inventoryQuery = Inventory::query()
+            ->selectRaw('
+                SUM(CASE WHEN (quantity - reserved_quantity) <= low_stock_threshold THEN 1 ELSE 0 END) as low_stock_products,
+                SUM(CASE WHEN (quantity - reserved_quantity) <= 0 THEN 1 ELSE 0 END) as out_of_stock_products
+            ');
+        $range->apply($inventoryQuery, 'updated_at');
+        $inventoryStats = $inventoryQuery->first();
+
+        $reviewQuery = ProductReview::query()
+            ->selectRaw('
+                COUNT(*) as total_reviews,
+                SUM(CASE WHEN is_approved = 0 THEN 1 ELSE 0 END) as pending_reviews,
+                COALESCE(AVG(rating), 0) as avg_rating,
+                SUM(CASE WHEN is_verified_purchase = 1 THEN 1 ELSE 0 END) as verified_reviews
+            ');
+        $range->apply($reviewQuery, 'created_at');
+        $reviewStats = $reviewQuery->first();
+
+        $customersQuery = DB::table('role_user')
+            ->join('roles', 'roles.id', '=', 'role_user.role_id')
+            ->join('users', 'users.id', '=', 'role_user.user_id')
+            ->where('roles.slug', 'customer');
+        $range->apply($customersQuery, 'users.created_at');
+        $totalCustomers = (int) $customersQuery->count();
+
+        $repeatQuery = DB::table('orders')
+            ->select('user_id')
+            ->whereNotNull('user_id')
+            ->groupBy('user_id')
+            ->havingRaw('COUNT(*) > 1');
+        $range->apply($repeatQuery, 'created_at');
+        $repeatCustomers = (int) $repeatQuery->get()->count();
+
+        $unreadMessagesQuery = ContactMessage::query()->unread();
+        $range->apply($unreadMessagesQuery, 'created_at');
+
+        $aiActionsQuery = AiActionLog::query();
+        $range->apply($aiActionsQuery, 'created_at');
+
+        $aiProvidersQuery = AiProviderLog::query();
+        $range->apply($aiProvidersQuery, 'created_at');
+
+        $recentOrdersQuery = Order::query()
+            ->select(['id', 'order_number', 'customer_name', 'customer_phone', 'status', 'payment_status', 'payment_method', 'grand_total', 'created_at'])
+            ->latest('id')
+            ->limit(8);
+        $range->apply($recentOrdersQuery, 'created_at');
+
+        if ($range->isActive()) {
+            $topProductsQuery = DB::table('order_items')
+                ->join('orders', 'orders.id', '=', 'order_items.order_id')
+                ->join('products', 'products.id', '=', 'order_items.product_id')
+                ->whereNotIn('orders.status', ['cancelled', 'refunded'])
+                ->groupBy('products.id', 'products.name', 'products.slug', 'products.sku', 'products.price', 'products.sale_price')
+                ->selectRaw('products.id, products.name, products.slug, products.sku, products.price, products.sale_price, COALESCE(SUM(order_items.quantity), 0) as sales_count')
+                ->orderByDesc('sales_count')
+                ->limit(5);
+            $range->apply($topProductsQuery, 'orders.created_at');
+            $topProducts = $topProductsQuery->get();
+        } else {
+            $topProducts = Product::query()
+                ->select(['id', 'name', 'slug', 'sku', 'price', 'sale_price', 'sales_count'])
+                ->orderByDesc('sales_count')
+                ->limit(5)
+                ->get();
+        }
+
+        return [
+            'stats' => [
+                'total_sales' => (float) ($orderStats->total_sales ?? 0),
+                'today_sales' => (float) ($orderStats->today_sales ?? 0),
+                'paid_sales' => (float) ($orderStats->paid_sales ?? 0),
+                'unpaid_sales' => (float) ($orderStats->unpaid_sales ?? 0),
+                'pending_valuation' => (float) ($orderStats->pending_valuation ?? 0),
+                'processing_valuation' => (float) ($orderStats->processing_valuation ?? 0),
+                'shipped_valuation' => (float) ($orderStats->shipped_valuation ?? 0),
+                'delivered_valuation' => (float) ($orderStats->delivered_valuation ?? 0),
+                'cancelled_valuation' => (float) ($orderStats->cancelled_valuation ?? 0),
+                'total_discounts' => (float) ($orderStats->total_discounts ?? 0),
+                'total_orders' => (int) ($orderStats->total_orders ?? 0),
+                'today_orders' => (int) ($orderStats->today_orders ?? 0),
+                'paid_orders' => (int) ($orderStats->paid_orders ?? 0),
+                'unpaid_orders' => (int) ($orderStats->unpaid_orders ?? 0),
+                'cod_orders' => (int) ($orderStats->cod_orders ?? 0),
+                'discounted_orders' => (int) ($orderStats->discounted_orders ?? 0),
+                'pending_orders' => (int) ($orderStats->pending_orders ?? 0),
+                'confirmed_orders' => (int) ($orderStats->confirmed_orders ?? 0),
+                'processing_orders' => (int) ($orderStats->processing_orders ?? 0),
+                'shipped_orders' => (int) ($orderStats->shipped_orders ?? 0),
+                'completed_orders' => (int) ($orderStats->completed_orders ?? 0),
+                'cancelled_orders' => (int) ($orderStats->cancelled_orders ?? 0),
+                'refunded_orders' => (int) ($orderStats->refunded_orders ?? 0),
+                'followup_orders' => (int) ($orderStats->followup_orders ?? 0),
+                'total_customers' => $totalCustomers,
+                'repeat_customers' => $repeatCustomers,
+                'total_products' => (int) ($productStats->total_products ?? 0),
+                'active_products' => (int) ($productStats->active_products ?? 0),
+                'low_stock_products' => (int) ($inventoryStats->low_stock_products ?? 0),
+                'out_of_stock_products' => (int) ($inventoryStats->out_of_stock_products ?? 0),
+                'pending_leads' => (int) ($leadStats->pending_leads ?? 0),
+                'leads_potential' => (float) ($leadStats->leads_potential ?? 0),
+                'converted_leads' => (int) ($leadStats->converted_leads ?? 0),
+                'total_reviews' => (int) ($reviewStats->total_reviews ?? 0),
+                'pending_reviews' => (int) ($reviewStats->pending_reviews ?? 0),
+                'avg_rating' => round((float) ($reviewStats->avg_rating ?? 0), 1),
+                'verified_reviews' => (int) ($reviewStats->verified_reviews ?? 0),
+                'unread_messages' => $unreadMessagesQuery->count(),
+                'active_coupons' => Coupon::query()->where('is_active', true)->count(),
+            ],
+            'recent_orders' => $recentOrdersQuery->get(),
+            'top_products' => $topProducts,
+            'ai_summary' => [
+                'total_actions' => $aiActionsQuery->count(),
+                'provider_calls' => $aiProvidersQuery->count(),
+            ],
+            'generated_at' => now()->format('h:i A'),
+        ];
     }
 
     /**
@@ -106,8 +240,11 @@ class AdminDashboardService
         string $paymentStatus,
         string $courier,
         int $perPage,
+        ?AdminDateRange $range = null,
     ): array {
-        $orders = Order::query()
+        $range ??= new AdminDateRange();
+
+        $ordersQuery = Order::query()
             ->select([
                 'id',
                 'order_number',
@@ -128,11 +265,15 @@ class AdminDashboardService
                 'created_at',
             ])
             ->with([
-                'shipment',
+                'shipment:shipments.id,shipments.order_id,shipments.courier_name,shipments.tracking_number,shipments.status,shipments.shipped_at,shipments.delivered_at',
                 'shippingMethod:id,name',
                 'items:id,order_id,product_id,product_variant_id,product_name,sku,variant_name,unit_price,quantity,line_total',
                 'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,city,district',
-            ])
+            ]);
+
+        $range->apply($ordersQuery, 'created_at');
+
+        $orders = $ordersQuery
             ->when($search !== '', function ($query) use ($search): void {
                 $query->where(function ($q) use ($search): void {
                     $q->where('order_number', 'like', "%{$search}%")
@@ -521,9 +662,11 @@ class AdminDashboardService
     /**
      * @return array{actionLogs: LengthAwarePaginator, providerLogs: LengthAwarePaginator}
      */
-    public function getAiLogs(string $tab, string $search, string $status, int $perPage): array
+    public function getAiLogs(string $tab, string $search, string $status, int $perPage, ?AdminDateRange $range = null): array
     {
-        $actionLogs = AiActionLog::query()
+        $range ??= new AdminDateRange();
+
+        $actionLogsQuery = AiActionLog::query()
             ->select(['id', 'ai_conversation_id', 'user_id', 'intent', 'status', 'result_summary', 'created_at'])
             ->when($tab === 'actions' && $search !== '', function ($query) use ($search): void {
                 $query->where(function ($q) use ($search): void {
@@ -531,12 +674,15 @@ class AdminDashboardService
                         ->orWhere('result_summary', 'like', "%{$search}%");
                 });
             })
-            ->when($tab === 'actions' && $status !== '', fn ($q) => $q->where('status', $status))
+            ->when($tab === 'actions' && $status !== '', fn ($q) => $q->where('status', $status));
+        $range->apply($actionLogsQuery, 'created_at');
+
+        $actionLogs = $actionLogsQuery
             ->latest('id')
             ->paginate($perPage, ['*'], 'actions_page')
             ->withQueryString();
 
-        $providerLogs = AiProviderLog::query()
+        $providerLogsQuery = AiProviderLog::query()
             ->select(['id', 'provider', 'model', 'prompt_version', 'latency_ms', 'tokens_used', 'status', 'error_message', 'created_at'])
             ->when($tab === 'providers' && $search !== '', function ($query) use ($search): void {
                 $query->where(function ($q) use ($search): void {
@@ -545,7 +691,10 @@ class AdminDashboardService
                         ->orWhere('error_message', 'like', "%{$search}%");
                 });
             })
-            ->when($tab === 'providers' && $status !== '', fn ($q) => $q->where('status', $status))
+            ->when($tab === 'providers' && $status !== '', fn ($q) => $q->where('status', $status));
+        $range->apply($providerLogsQuery, 'created_at');
+
+        $providerLogs = $providerLogsQuery
             ->latest('id')
             ->paginate($perPage, ['*'], 'providers_page')
             ->withQueryString();

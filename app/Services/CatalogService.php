@@ -211,6 +211,8 @@ class CatalogService
         Cache::forget('catalog.brands');
         Cache::forget('catalog.nav_categories');
         Cache::forget('catalog.nav_brands');
+        Cache::forget('catalog.category_slug_map');
+        Cache::forget('catalog.brand_slug_map');
         Cache::forget('admin.product_filter_categories');
         Cache::forget('admin.product_filter_brands');
         Cache::forget('ai.store_catalog_context');

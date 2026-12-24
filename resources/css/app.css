@@ -212,3 +212,54 @@
     z-index: 9999 !important;
     pointer-events: auto !important;
 }
+
+@keyframes adminSkeletonPulse {
+    0%,
+    100% {
+        opacity: 0.55;
+    }
+    50% {
+        opacity: 1;
+    }
+}
+
+body.admin-inline-loading main table tbody td {
+    position: relative;
+    pointer-events: none;
+}
+
+body.admin-inline-loading main table tbody td > * {
+    opacity: 0 !important;
+}
+
+body.admin-inline-loading main table tbody td::after {
+    content: '';
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: 50%;
+    height: 18px;
+    transform: translateY(-50%);
+    border-radius: 6px;
+    background: rgb(226 232 240 / 0.85);
+    animation: adminSkeletonPulse 1.3s ease-in-out infinite;
+}
+
+body.admin-inline-loading main > div > .grid > div:not(:has(form)):not(:has(table)) {
+    position: relative;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+body.admin-inline-loading main > div > .grid > div:not(:has(form)):not(:has(table)) > * {
+    opacity: 0 !important;
+}
+
+body.admin-inline-loading main > div > .grid > div:not(:has(form)):not(:has(table))::after {
+    content: '';
+    position: absolute;
+    inset: 16px;
+    border-radius: 8px;
+    background: rgb(226 232 240);
+    animation: adminSkeletonPulse 1.3s ease-in-out infinite;
+}

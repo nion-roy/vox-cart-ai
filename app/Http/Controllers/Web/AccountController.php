@@ -61,8 +61,13 @@ class AccountController extends Controller
 
     public function profile(Request $request): Response
     {
+        $user = $request->user();
+
         return Inertia::render('Customer/Profile', [
-            'user' => $request->user()->only(['id', 'name', 'email', 'phone', 'preferred_language']),
+            'user' => [
+                ...$user->only(['id', 'name', 'email', 'phone', 'preferred_language']),
+                'avatar_url' => $user->avatar_url,
+            ],
         ]);
     }
 

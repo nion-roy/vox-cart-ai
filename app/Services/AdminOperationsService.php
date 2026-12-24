@@ -14,6 +14,7 @@ use App\Models\Setting;
 use App\Models\ShippingMethod;
 use App\Models\ShippingZone;
 use App\Models\User;
+use App\Support\AdminDateRange;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -37,9 +38,9 @@ class AdminOperationsService
         return in_array($perPage, [10, 25, 50, 100], true) ? $perPage : $default;
     }
 
-    public function paginateCustomers(string $search, string $status, int $perPage): LengthAwarePaginator
+    public function paginateCustomers(string $search, string $status, int $perPage, ?AdminDateRange $range = null): LengthAwarePaginator
     {
-        return User::query()
+        $query = User::query()
             ->select(['id', 'name', 'email', 'phone', 'preferred_language', 'status', 'last_login_at', 'created_at'])
             ->whereHas('roles', fn ($q) => $q->where('slug', 'customer'))
             ->when($search !== '', function ($query) use ($search): void {
@@ -49,7 +50,11 @@ class AdminOperationsService
                         ->orWhere('email', 'like', "%{$search}%");
                 });
             })
-            ->when(in_array($status, ['active', 'suspended'], true), fn ($q) => $q->where('status', $status))
+            ->when(in_array($status, ['active', 'suspended'], true), fn ($q) => $q->where('status', $status));
+
+        $range?->apply($query, 'created_at');
+
+        return $query
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString();
@@ -180,9 +185,9 @@ class AdminOperationsService
         }
     }
 
-    public function paginatePayments(string $search, string $gateway, string $status, int $perPage): LengthAwarePaginator
+    public function paginatePayments(string $search, string $gateway, string $status, int $perPage, ?AdminDateRange $range = null): LengthAwarePaginator
     {
-        return Payment::query()
+        $query = Payment::query()
             ->select(['id', 'order_id', 'gateway', 'reference', 'transaction_id', 'amount', 'currency', 'status', 'paid_at', 'created_at'])
             ->with('order:id,order_number,customer_name')
             ->when($search !== '', function ($query) use ($search): void {
@@ -193,7 +198,11 @@ class AdminOperationsService
                 });
             })
             ->when($gateway !== '', fn ($q) => $q->where('gateway', $gateway))
-            ->when($status !== '', fn ($q) => $q->where('status', $status))
+            ->when($status !== '', fn ($q) => $q->where('status', $status));
+
+        $range?->apply($query, 'created_at');
+
+        return $query
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString();
@@ -300,13 +309,29 @@ class AdminOperationsService
         }
     }
 
-    public function paginateReviews(string $status, int $perPage = 15): LengthAwarePaginator
+    public function paginateReviews(string $search, string $status, int $perPage = 10, ?AdminDateRange $range = null): LengthAwarePaginator
     {
-        return ProductReview::query()
+        $query = ProductReview::query()
             ->select(['id', 'product_id', 'user_id', 'rating', 'title', 'comment', 'admin_reply', 'replied_at', 'is_approved', 'is_verified_purchase', 'created_at'])
             ->with(['product:id,name,slug', 'user:id,name,phone'])
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($q) use ($search): void {
+                    $q->where('title', 'like', "%{$search}%")
+                        ->orWhere('comment', 'like', "%{$search}%")
+                        ->orWhere('admin_reply', 'like', "%{$search}%")
+                        ->orWhereHas('product', fn ($pq) => $pq->where('name', 'like', "%{$search}%"))
+                        ->orWhereHas('user', function ($uq) use ($search): void {
+                            $uq->where('name', 'like', "%{$search}%")
+                                ->orWhere('phone', 'like', "%{$search}%");
+                        });
+                });
+            })
             ->when($status === 'pending', fn ($q) => $q->pending())
-            ->when($status === 'approved', fn ($q) => $q->approved())
+            ->when($status === 'approved', fn ($q) => $q->approved());
+
+        $range?->apply($query, 'created_at');
+
+        return $query
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString();
@@ -444,9 +469,9 @@ class AdminOperationsService
         ]);
     }
 
-    public function paginateLeads(string $search, string $status, int $perPage): LengthAwarePaginator
+    public function paginateLeads(string $search, string $status, int $perPage, ?AdminDateRange $range = null): LengthAwarePaginator
     {
-        return CheckoutLead::query()
+        $query = CheckoutLead::query()
             ->select(['id', 'customer_name', 'customer_phone', 'customer_email', 'address_line_1', 'district', 'city', 'cart_items', 'cart_total', 'status', 'converted_order_id', 'last_activity_at', 'created_at'])
             ->with('convertedOrder:id,order_number')
             ->when($search !== '', function ($query) use ($search): void {
@@ -460,7 +485,11 @@ class AdminOperationsService
                 in_array($status, ['incomplete', 'contacted', 'converted', 'lost'], true),
                 fn ($q) => $q->where('status', $status),
                 fn ($q) => $q->where('status', '!=', 'converted')
-            )
+            );
+
+        $range?->apply($query, 'created_at');
+
+        return $query
             ->latest('last_activity_at')
             ->latest('id')
             ->paginate($perPage)
@@ -504,9 +533,9 @@ class AdminOperationsService
         }
     }
 
-    public function paginateAuditLogs(string $search, string $category, int $perPage): LengthAwarePaginator
+    public function paginateAuditLogs(string $search, string $category, int $perPage, ?AdminDateRange $range = null): LengthAwarePaginator
     {
-        return AuditLog::query()
+        $query = AuditLog::query()
             ->select(['id', 'user_id', 'event', 'auditable_type', 'auditable_id', 'old_values', 'new_values', 'ip_address', 'created_at'])
             ->with('user:id,name,phone,email')
             ->when($search !== '', function ($query) use ($search): void {
@@ -517,7 +546,11 @@ class AdminOperationsService
                         ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%")->orWhere('phone', 'like', "%{$search}%"));
                 });
             })
-            ->when($category !== '', fn ($q) => $q->where('event', 'like', "{$category}.%"))
+            ->when($category !== '', fn ($q) => $q->where('event', 'like', "{$category}.%"));
+
+        $range?->apply($query, 'created_at');
+
+        return $query
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString();

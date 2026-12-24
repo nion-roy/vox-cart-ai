@@ -51,13 +51,12 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
         muted,
         setMuted,
         transcript,
-        error,
         speechSupported,
         startListening,
         stopListening,
         speak,
         stopSpeaking,
-    } = useSpeech('bn-BD');
+    } = useSpeech('auto');
 
     const [messages, setMessages] = useState<VoiceMessageItem[]>(() => {
         if (typeof window === 'undefined') return [];
@@ -375,14 +374,14 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
         <div
             style={mobileViewportStyle}
             aria-hidden={!open}
-            className={`fixed inset-0 z-50 flex h-dvh origin-bottom-right flex-col bg-background/85 backdrop-blur-md shadow-2xl transition-all duration-300 ease-out print:hidden lg:flex-row ${
+            className={`fixed inset-0 z-50 flex h-dvh origin-bottom-right flex-col bg-background shadow-2xl transition-all duration-300 ease-out print:hidden lg:flex-row ${
                 open
                     ? 'pointer-events-auto translate-y-0 scale-100 opacity-100'
                     : 'pointer-events-none translate-y-4 scale-95 opacity-0'
             }`}
         >
             {/* Desktop AI Studio Sidebar */}
-            <aside className="hidden lg:flex lg:w-80 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-border/80 lg:bg-card/70 lg:p-6 lg:backdrop-blur-md">
+            <aside className="hidden lg:flex lg:w-80 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-border/80 lg:bg-card lg:p-6">
                 <div className="space-y-6">
                     <div className="flex items-center gap-3">
                         <span
@@ -449,7 +448,7 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
 
             {/* Main Chat Workspace */}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <div className="flex shrink-0 select-none items-center justify-between gap-2 border-b border-border/80 bg-card/80 px-4 py-3 backdrop-blur-md sm:px-6">
+                <div className="flex shrink-0 select-none items-center justify-between gap-2 border-b border-border/80 bg-card px-4 py-3 sm:px-6">
                     <div className="flex min-w-0 items-center gap-2.5 lg:hidden">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                             <Sparkles className="h-4 w-4" />
@@ -627,7 +626,7 @@ export function VoiceAssistantPanel({ open, onClose }: VoiceAssistantPanelProps)
                     </div>
                 </div>
 
-                <div className="shrink-0 border-t border-border/80 bg-card/75 p-3 backdrop-blur-md sm:px-6 sm:py-4">
+                <div className="shrink-0 border-t border-border/80 bg-card p-3 sm:px-6 sm:py-4">
                     <div className="mx-auto w-full min-w-0 max-w-4xl space-y-2.5">
                         {/* Quick Suggestion Chips for ALL devices (mobile, tablet, PC) */}
                         <div

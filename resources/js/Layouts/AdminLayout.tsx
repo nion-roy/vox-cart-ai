@@ -32,10 +32,14 @@ import {
     LayoutTemplate,
     Mail,
     Newspaper,
+    Search,
+    User,
     type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import type { PageProps } from '@/types';
 
 export interface BreadcrumbItem {
@@ -66,7 +70,7 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-    { id: 'dashboard', label: 'Dashboard', href: '/admin', icon: LayoutDashboard },
+    { id: 'dashboard', label: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard },
     {
         id: 'catalog',
         label: 'Catalog',
@@ -124,7 +128,7 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
     const currentPath = url.split('?')[0];
 
     const resolvedBreadcrumbs: BreadcrumbItem[] = breadcrumbs ?? (() => {
-        const items: BreadcrumbItem[] = [{ label: 'Dashboard', href: '/admin' }];
+        const items: BreadcrumbItem[] = [{ label: 'Dashboard', href: '/admin/dashboard' }];
         const matchedGroup = navItems.find((item) =>
             item.children?.some((child) =>
                 currentPath === child.href || currentPath.startsWith(`${child.href}/`)
@@ -139,14 +143,16 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
                 items.push({ label: matchedChild.label, href: matchedChild.href });
             }
         }
-        if (currentPath !== '/admin') {
+        if (currentPath !== '/admin/dashboard' && currentPath !== '/admin') {
             items.push({ label: title });
         }
         return items;
     })();
 
     const isRouteActive = (href: string) =>
-        href === '/admin' ? currentPath === '/admin' : currentPath === href || currentPath.startsWith(`${href}/`);
+        href === '/admin/dashboard'
+            ? currentPath === '/admin/dashboard' || currentPath === '/admin'
+            : currentPath === href || currentPath.startsWith(`${href}/`);
 
     const activeParentId =
         navItems.find((item) => item.children?.some((child) => isRouteActive(child.href)))?.id ?? null;
@@ -155,7 +161,73 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
     const [mobileOpen, setMobileOpen] = useState(false);
     useLockBodyScroll(mobileOpen);
 
+    const globalDateFilter = props.admin_date_filter ?? { from: null, to: null };
+    const [dateFrom, setDateFrom] = useState<string>(globalDateFilter.from ?? '');
+    const [dateTo, setDateTo] = useState<string>(globalDateFilter.to ?? '');
+    const [dateSaving, setDateSaving] = useState(false);
+    const [headerSearch, setHeaderSearch] = useState('');
+
+    useEffect(() => {
+        setDateFrom(globalDateFilter.from ?? '');
+        setDateTo(globalDateFilter.to ?? '');
+    }, [globalDateFilter.from, globalDateFilter.to]);
+
+    const formatLocalDate = (d: Date) => {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    };
+
+    const applyGlobalDateFilter = (from: string | null, to: string | null) => {
+        setDateSaving(true);
+        router.post(
+            '/admin/date-filter',
+            { date_from: from || null, date_to: to || null },
+            {
+                preserveScroll: true,
+                onFinish: () => setDateSaving(false),
+            }
+        );
+    };
+
+    const applyDatePreset = (preset: 'all' | 'today' | '7d' | '30d') => {
+        if (preset === 'all') {
+            setDateFrom('');
+            setDateTo('');
+            applyGlobalDateFilter(null, null);
+            return;
+        }
+        const now = new Date();
+        const toStr = formatLocalDate(now);
+        const start = new Date(now);
+        if (preset === '7d') start.setDate(now.getDate() - 6);
+        if (preset === '30d') start.setDate(now.getDate() - 29);
+        const fromStr = formatLocalDate(start);
+        setDateFrom(fromStr);
+        setDateTo(toStr);
+        applyGlobalDateFilter(fromStr, toStr);
+    };
+
+    const hasGlobalDateFilter = Boolean(globalDateFilter.from || globalDateFilter.to);
+
+    const handleHeaderSearch = (e: React.FormEvent) => {
+        e.preventDefault();
+        const q = headerSearch.trim();
+        let target = '/admin/orders';
+        if (currentPath.startsWith('/admin/products')) target = '/admin/products';
+        else if (currentPath.startsWith('/admin/customers')) target = '/admin/customers';
+        else if (currentPath.startsWith('/admin/leads')) target = '/admin/leads';
+        else if (currentPath.startsWith('/admin/payments')) target = '/admin/payments';
+        else if (currentPath.startsWith('/admin/inventory')) target = '/admin/inventory';
+        else if (currentPath.startsWith('/admin/audit-logs')) target = '/admin/audit-logs';
+        else if (currentPath.startsWith('/admin/ai')) target = '/admin/ai';
+
+        router.get(target, q ? { search: q } : {}, { preserveScroll: true });
+    };
+
     const [notifOpen, setNotifOpen] = useState(false);
+    const [profileOpen, setProfileOpen] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
     const [notifications, setNotifications] = useState<
         Array<{
@@ -169,6 +241,7 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
         }>
     >([]);
     const notifRef = useRef<HTMLDivElement | null>(null);
+    const profileRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         if (activeParentId) {
@@ -202,6 +275,9 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
             if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
                 setNotifOpen(false);
             }
+            if (profileRef.current && !profileRef.current.contains(event.target as Node)) {
+                setProfileOpen(false);
+            }
         };
         document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
@@ -232,7 +308,7 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
     const sidebarContent = (
         <div className="flex h-full flex-col bg-slate-900 text-slate-100">
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800 px-5">
-                <Link href="/admin" className="font-bold tracking-tight text-white">
+                <Link href="/admin/dashboard" className="font-bold tracking-tight text-white">
                     {app.name} <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-xs font-medium text-indigo-300">Admin</span>
                 </Link>
                 <button
@@ -375,17 +451,17 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
             )}
 
             {/* Mobile Top Navbar */}
-            <div className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-800 bg-slate-900 px-4 py-3 text-white lg:hidden print:hidden">
-                <Link href="/admin" className="flex items-center gap-2.5">
+            <div className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 text-slate-900 lg:hidden print:hidden">
+                <Link href="/admin/dashboard" className="flex items-center gap-2.5">
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">
                         {app.name.charAt(0).toUpperCase()}
                     </div>
-                    <span className="font-bold tracking-tight">{app.name}</span>
+                    <span className="font-bold tracking-tight text-slate-900">{app.name}</span>
                 </Link>
                 <button
                     type="button"
                     onClick={() => setMobileOpen(true)}
-                    className="cursor-pointer rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+                    className="cursor-pointer rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                     aria-label="Open sidebar"
                 >
                     <Menu className="h-5 w-5" />
@@ -393,21 +469,115 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
             </div>
 
             <div className="flex min-h-screen flex-col lg:pl-64 print:min-h-0 print:pl-0">
-                <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 print:hidden">
-                    <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                            <span className="font-semibold text-slate-800">{app.name}</span>
-                            <span>/</span>
-                            <span>Admin Panel</span>
-                        </div>
-                        <div className="flex items-center gap-3 shrink-0">
+                <header className="sticky top-0 z-20 flex min-h-16 items-center border-b border-slate-200 bg-white px-4 py-2 text-slate-900 sm:px-6 xl:h-16 xl:py-0 print:hidden">
+                    <div className="flex w-full flex-wrap items-center justify-between gap-3">
+                        {/* Left: Search */}
+                        <form onSubmit={handleHeaderSearch} className="w-48 shrink-0 sm:w-64">
+                            <Input
+                                type="search"
+                                leftIcon={Search}
+                                value={headerSearch}
+                                onChange={(e) => setHeaderSearch(e.target.value)}
+                                placeholder="Search..."
+                                aria-label="Search admin"
+                                className="h-8 rounded-md border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white"
+                            />
+                        </form>
 
+                        {/* Middle: Global Between-Date Filter */}
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                applyGlobalDateFilter(dateFrom || null, dateTo || null);
+                            }}
+                            className="order-3 flex w-full flex-wrap items-center justify-center gap-1.5 xl:order-2 xl:flex-1"
+                        >
+                            <div className="flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-100 p-0.5">
+                                {(
+                                    [
+                                        { key: 'all', label: 'All', active: !hasGlobalDateFilter },
+                                        { key: 'today', label: 'Today', active: false },
+                                        { key: '7d', label: '7D', active: false },
+                                        { key: '30d', label: '30D', active: false },
+                                    ] as const
+                                ).map((preset) => (
+                                    <Button
+                                        key={preset.key}
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={dateSaving}
+                                        onClick={() => applyDatePreset(preset.key)}
+                                        className={`h-7 rounded-sm px-2.5 text-[11px] ${
+                                            preset.active
+                                                ? 'bg-white font-semibold text-slate-900 shadow-2xs hover:bg-white'
+                                                : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        {preset.label}
+                                    </Button>
+                                ))}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                                <div className="w-[132px]">
+                                    <Input
+                                        type="date"
+                                        value={dateFrom}
+                                        onChange={(e) => setDateFrom(e.target.value)}
+                                        aria-label="Filter from date"
+                                        className="h-8 rounded-md border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white"
+                                    />
+                                </div>
+                                <span className="text-xs text-slate-400">–</span>
+                                <div className="w-[132px]">
+                                    <Input
+                                        type="date"
+                                        value={dateTo}
+                                        onChange={(e) => setDateTo(e.target.value)}
+                                        aria-label="Filter to date"
+                                        className="h-8 rounded-md border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white"
+                                    />
+                                </div>
+                            </div>
+
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={dateSaving}
+                                loading={dateSaving}
+                                className="h-8 rounded-md px-3 text-xs"
+                            >
+                                Apply
+                            </Button>
+
+                            {hasGlobalDateFilter && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={dateSaving}
+                                    onClick={() => applyDatePreset('all')}
+                                    title="Clear global date filter"
+                                    className="h-8 gap-1 rounded-md border-rose-200 bg-rose-50 px-2.5 text-xs text-rose-600 hover:bg-rose-100 hover:text-rose-700"
+                                >
+                                    <X className="h-3.5 w-3.5" />
+                                    Clear
+                                </Button>
+                            )}
+                        </form>
+
+                        {/* Right: Notifications & Profile */}
+                        <div className="order-2 flex shrink-0 items-center gap-2.5 xl:order-3">
                             {/* Real-time Notification Bell */}
                             <div ref={notifRef} className="relative">
                                 <button
                                     type="button"
-                                    onClick={() => setNotifOpen((prev) => !prev)}
-                                    className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50"
+                                    onClick={() => {
+                                        setNotifOpen((prev) => !prev);
+                                        setProfileOpen(false);
+                                    }}
+                                    className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100"
                                     aria-label="Admin notifications"
                                 >
                                     <Bell className="h-4 w-4" />
@@ -484,9 +654,72 @@ export function AdminLayout({ title, subtitle, breadcrumbs, headerActions, child
                                 )}
                             </div>
 
-                            <span className="hidden text-xs font-medium text-slate-500 sm:inline">
-                                {auth.user?.email || auth.user?.phone}
-                            </span>
+                            {/* Profile Avatar & Dropdown */}
+                            <div ref={profileRef} className="relative">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setProfileOpen((prev) => !prev);
+                                        setNotifOpen(false);
+                                    }}
+                                    className="flex h-9 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-primary text-xs font-bold text-primary-foreground shadow-xs ring-2 ring-primary/15 transition-opacity hover:opacity-90"
+                                    aria-label="Open profile menu"
+                                >
+                                    {auth.user?.avatar_url ? (
+                                        <img
+                                            src={auth.user.avatar_url}
+                                            alt={auth.user?.name || 'Admin'}
+                                            className="h-full w-full object-cover"
+                                        />
+                                    ) : (
+                                        (auth.user?.name || auth.user?.email || 'A').charAt(0).toUpperCase()
+                                    )}
+                                </button>
+
+                                {profileOpen && (
+                                    <div className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+                                        <div className="border-b border-border px-4 py-3">
+                                            <p className="truncate text-sm font-bold text-foreground">
+                                                {auth.user?.name || 'Admin'}
+                                            </p>
+                                            <p className="truncate text-xs text-muted-foreground">
+                                                {auth.user?.email || auth.user?.phone}
+                                            </p>
+                                        </div>
+                                        <div className="p-1.5">
+                                            <Link
+                                                href="/account/profile"
+                                                onClick={() => setProfileOpen(false)}
+                                                className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                                            >
+                                                <User className="h-4 w-4 text-muted-foreground" />
+                                                Your Profile
+                                            </Link>
+                                            <Link
+                                                href="/admin/settings"
+                                                onClick={() => setProfileOpen(false)}
+                                                className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                                            >
+                                                <Settings className="h-4 w-4 text-muted-foreground" />
+                                                Settings
+                                            </Link>
+                                        </div>
+                                        <div className="border-t border-border p-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setProfileOpen(false);
+                                                    router.post('/logout');
+                                                }}
+                                                className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-destructive transition-colors hover:bg-destructive/10"
+                                            >
+                                                <LogOut className="h-4 w-4" />
+                                                Sign out
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </header>

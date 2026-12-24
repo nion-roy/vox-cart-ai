@@ -7,6 +7,7 @@ use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\StockMovement;
 use App\Repositories\Contracts\AdminProductRepositoryInterface;
+use App\Support\AdminDateRange;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -24,8 +25,9 @@ class AdminProductRepository implements AdminProductRepositoryInterface
         $productType = trim((string) ($filters['product_type'] ?? ''));
         $preorder = trim((string) ($filters['preorder'] ?? ''));
         $stockStatus = trim((string) ($filters['stock_status'] ?? ''));
+        $range = new AdminDateRange($filters['date_from'] ?? null, $filters['date_to'] ?? null);
 
-        return Product::query()
+        $query = Product::query()
             ->select([
                 'id',
                 'category_id',
@@ -77,19 +79,25 @@ class AdminProductRepository implements AdminProductRepositoryInterface
             })
             ->when($stockStatus === 'in_stock', function (Builder $q): void {
                 $q->inStock();
-            })
+            });
+
+        $range->apply($query, 'created_at');
+
+        return $query
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString();
     }
 
-    public function getProfitLossStatsForProducts(array $productIds): array
+    public function getProfitLossStatsForProducts(array $productIds, ?string $dateFrom = null, ?string $dateTo = null): array
     {
         if ($productIds === []) {
             return [];
         }
 
-        $salesRows = OrderItem::query()
+        $range = new AdminDateRange($dateFrom, $dateTo);
+
+        $salesQuery = OrderItem::query()
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->join('products', 'products.id', '=', 'order_items.product_id')
             ->leftJoin('product_variants', 'product_variants.id', '=', 'order_items.product_variant_id')
@@ -101,11 +109,11 @@ class AdminProductRepository implements AdminProductRepositoryInterface
                 COALESCE(SUM(order_items.quantity), 0) as units_sold,
                 COALESCE(SUM(order_items.line_total), 0) as revenue,
                 COALESCE(SUM(order_items.quantity * COALESCE(product_variants.cost_price, products.cost_price, 0)), 0) as cogs
-            ')
-            ->get()
-            ->keyBy('product_id');
+            ');
+        $range->apply($salesQuery, 'orders.created_at');
+        $salesRows = $salesQuery->get()->keyBy('product_id');
 
-        $lossRows = StockMovement::query()
+        $lossQuery = StockMovement::query()
             ->join('inventories', 'inventories.id', '=', 'stock_movements.inventory_id')
             ->join('products', 'products.id', '=', 'inventories.product_id')
             ->leftJoin('product_variants', 'product_variants.id', '=', 'inventories.product_variant_id')
@@ -116,8 +124,9 @@ class AdminProductRepository implements AdminProductRepositoryInterface
                 inventories.product_id as product_id,
                 COALESCE(SUM(ABS(stock_movements.quantity_delta)), 0) as loss_units,
                 COALESCE(SUM(COALESCE(stock_movements.total_cost, ABS(stock_movements.quantity_delta) * COALESCE(stock_movements.unit_cost, product_variants.cost_price, products.cost_price, 0))), 0) as loss_cost
-            ')
-            ->get()
+            ');
+        $range->apply($lossQuery, 'stock_movements.created_at');
+        $lossRows = $lossQuery->get()
             ->keyBy('product_id');
 
         $result = [];

@@ -40,7 +40,10 @@ class OrderService
                 'created_at',
             ])
             ->where('user_id', $user->id)
-            ->with(['items:id,order_id,product_name,variant_name,unit_price,quantity,line_total', 'shipment'])
+            ->with([
+                'items:id,order_id,product_name,variant_name,unit_price,quantity,line_total',
+                'shipment:shipments.id,shipments.order_id,shipments.courier_name,shipments.tracking_number,shipments.status,shipments.shipped_at,shipments.delivered_at',
+            ])
             ->latest('id')
             ->paginate($perPage);
     }
@@ -71,7 +74,7 @@ class OrderService
                 'items:id,order_id,product_name,sku,variant_name,unit_price,quantity,line_total',
                 'addresses:id,order_id,type,recipient_name,phone,address_line_1,area,district,city,country',
                 'statusHistories:id,order_id,from_status,to_status,note,created_at',
-                'shipment',
+                'shipment:shipments.id,shipments.order_id,shipments.courier_name,shipments.tracking_number,shipments.status,shipments.shipped_at,shipments.delivered_at',
             ])
             ->first();
     }

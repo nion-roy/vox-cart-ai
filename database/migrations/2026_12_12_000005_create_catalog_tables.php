@@ -18,6 +18,7 @@ return new class extends Migration
             $table->unsignedInteger('sort_order')->default(0);
             $table->boolean('is_active')->default(true)->index();
             $table->boolean('is_featured')->default(false)->index();
+            $table->boolean('show_in_navbar')->default(true)->index();
             $table->timestamps();
         });
 

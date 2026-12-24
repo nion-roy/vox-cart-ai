@@ -10,7 +10,6 @@ import {
     X,
     LogOut,
     LayoutDashboard,
-    Package,
     MapPin,
     Heart,
     AlignLeft,
@@ -274,23 +273,13 @@ export function Header({ onOpenVoice, onOpenCart, cartCount = 0 }: HeaderProps) 
                                     <>
                                         <div className="my-1 border-t border-border" />
                                         <Link
-                                            href="/orders"
+                                            href={auth.user.is_admin ? '/admin/dashboard' : '/orders'}
                                             onClick={() => setMoreMenuOpen(false)}
                                             className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-foreground hover:bg-muted"
                                         >
-                                            <Package className="h-3.5 w-3.5" />
-                                            My Orders
+                                            <LayoutDashboard className="h-3.5 w-3.5" />
+                                            Dashboard
                                         </Link>
-                                        {auth.user.is_admin && (
-                                            <Link
-                                                href="/admin"
-                                                onClick={() => setMoreMenuOpen(false)}
-                                                className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-primary hover:bg-muted"
-                                            >
-                                                <LayoutDashboard className="h-3.5 w-3.5" />
-                                                Admin Panel
-                                            </Link>
-                                        )}
                                         <button
                                             type="button"
                                             onClick={() => {

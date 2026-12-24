@@ -22,6 +22,7 @@ class User extends Authenticatable
         'name',
         'email',
         'phone',
+        'avatar',
         'preferred_language',
         'status',
         'password',
@@ -48,6 +49,19 @@ class User extends Authenticatable
             'forgot_password_blocked_until' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function getAvatarUrlAttribute(): ?string
+    {
+        if (empty($this->avatar)) {
+            return null;
+        }
+
+        if (str_starts_with($this->avatar, 'http://') || str_starts_with($this->avatar, 'https://')) {
+            return $this->avatar;
+        }
+
+        return '/storage/'.ltrim($this->avatar, '/');
     }
 
     public function roles(): BelongsToMany

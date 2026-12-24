@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import {
     Package,
@@ -22,6 +22,7 @@ interface CustomerSidebarProps {
     currentUrl: string;
     userName?: string | null;
     userEmail?: string | null;
+    userAvatar?: string | null;
     onOpenVoice: () => void;
 }
 
@@ -29,8 +30,24 @@ export function CustomerSidebar({
     currentUrl,
     userName,
     userEmail,
+    userAvatar,
     onOpenVoice,
 }: CustomerSidebarProps) {
+    const [liveAvatar, setLiveAvatar] = useState<string | null | undefined>(userAvatar);
+
+    useEffect(() => {
+        setLiveAvatar(userAvatar);
+    }, [userAvatar]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const onAvatarPreview = (event: Event) => {
+            const custom = event as CustomEvent<{ url: string | null }>;
+            setLiveAvatar(custom.detail?.url ?? null);
+        };
+        window.addEventListener('voxcart:avatar-preview', onAvatarPreview);
+        return () => window.removeEventListener('voxcart:avatar-preview', onAvatarPreview);
+    }, []);
     const initials = (userName || 'U')
         .split(' ')
         .filter(Boolean)
@@ -68,8 +85,16 @@ export function CustomerSidebar({
             <div className="space-y-3 print:hidden lg:hidden">
                 <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3.5 shadow-2xs">
                     <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">
-                            {initials || <User className="h-4 w-4" />}
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-sm font-bold text-primary">
+                            {liveAvatar ? (
+                                <img
+                                    src={liveAvatar}
+                                    alt={userName || 'Customer'}
+                                    className="h-full w-full object-cover"
+                                />
+                            ) : (
+                                initials || <User className="h-4 w-4" />
+                            )}
                         </div>
                         <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-foreground">{userName || 'Customer'}</p>
@@ -120,8 +145,16 @@ export function CustomerSidebar({
             <aside className="hidden space-y-4 print:hidden lg:sticky lg:top-32 lg:col-span-3 lg:block lg:self-start">
                 <div className="rounded-2xl border border-border bg-card p-5 shadow-2xs">
                     <div className="flex items-center gap-3">
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-base font-bold text-primary">
-                            {initials || <User className="h-5 w-5" />}
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-base font-bold text-primary">
+                            {liveAvatar ? (
+                                <img
+                                    src={liveAvatar}
+                                    alt={userName || 'Customer'}
+                                    className="h-full w-full object-cover"
+                                />
+                            ) : (
+                                initials || <User className="h-5 w-5" />
+                            )}
                         </div>
                         <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-foreground">
